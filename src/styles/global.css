@@ -1,0 +1,17 @@
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+:root { color-scheme: dark; }
+@keyframes floatY { 0%,100% { transform: translateY(0px); } 50% { transform: translateY(16px); } }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes giro { to { transform: rotate(360deg); } }
+@keyframes brillo { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
+.fade-up { animation: fadeUp .85s cubic-bezier(.25,.4,.25,1) both; }
+@media (prefers-reduced-motion: reduce) { .fade-up, .forma-flota { animation: none !important; } }
+.glass { background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.08); border-radius: 24px; }
+input { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); color: #fafafa; border-radius: 14px; padding: 11px 13px; font-size: 15px; outline: none; width: 100%; font-family: inherit; }
+input:focus { border-color: rgba(165,180,252,0.55); background: rgba(255,255,255,0.07); }
+input::placeholder { color: rgba(255,255,255,0.25); }
+input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+input[type=number] { -moz-appearance: textfield; }
+button { font-family: inherit; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 2px solid rgba(165,180,252,0.7); outline-offset: 2px; }
+::-webkit-scrollbar { display: none; }
