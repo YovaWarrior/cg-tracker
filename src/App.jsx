@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { LogOut } from "lucide-react";
 import { C, DATOS_INICIALES } from "./lib/constantes";
 import { hoyISO } from "./lib/fechas";
 import { calcularRitmo, generarTips } from "./lib/calculos";
-import { cargarDatos, guardarDatos, normalizarDatos } from "./lib/storage";
+import { alCambiarUsuario, cerrarSesion } from "./lib/firebase";
+import { cargarDatosLocales, guardarDatos, normalizarDatos, suscribirDatos } from "./lib/storage";
 import Fondo from "./components/Fondo";
+import Login from "./components/Login";
 import NavInferior from "./components/NavInferior";
 import { Chip } from "./components/ui";
 import Hoy from "./tabs/Hoy";
@@ -12,44 +15,66 @@ import Progreso from "./tabs/Progreso";
 import Plan from "./tabs/Plan";
 
 export default function App() {
+  const [usuario, setUsuario] = useState(undefined); // undefined = resolviendo sesión
   const [data, setData] = useState(DATOS_INICIALES);
   const [cargando, setCargando] = useState(true);
   const [estadoGuardado, setEstadoGuardado] = useState("ok");
   const [tab, setTab] = useState("hoy");
-  const esPrimerRender = useRef(true);
+  // JSON de la última versión confirmada en Firestore, para no re-guardar ecos remotos
+  const ultimoSincronizado = useRef(null);
   const hoy = hoyISO();
 
-  // Carga inicial desde el storage
-  useEffect(() => {
-    (async () => {
-      try {
-        const guardado = await cargarDatos();
-        if (guardado) setData(normalizarDatos(guardado));
-      } catch {
-        // sin datos guardados: se queda con los iniciales
-      }
-      setCargando(false);
-    })();
-  }, []);
+  useEffect(() => alCambiarUsuario(setUsuario), []);
 
-  // Autoguardado con debounce; salta el primer render tras la carga
+  // Suscripción en tiempo real al documento del usuario
   useEffect(() => {
-    if (cargando) return;
-    if (esPrimerRender.current) {
-      esPrimerRender.current = false;
-      return;
-    }
+    if (!usuario) return;
+    setCargando(true);
+    let migrando = false;
+    const unsub = suscribirDatos(
+      usuario.uid,
+      (remotos) => {
+        if (remotos) {
+          const json = JSON.stringify(remotos);
+          if (json !== ultimoSincronizado.current) {
+            ultimoSincronizado.current = json;
+            setData(remotos);
+          }
+          setCargando(false);
+        } else if (!migrando) {
+          // Primera vez con esta cuenta: migra lo que haya en localStorage
+          migrando = true;
+          const iniciales = normalizarDatos(cargarDatosLocales());
+          ultimoSincronizado.current = JSON.stringify(iniciales);
+          setData(iniciales);
+          guardarDatos(usuario.uid, iniciales).catch(() => setEstadoGuardado("error"));
+          setCargando(false);
+        }
+      },
+      () => setEstadoGuardado("error"),
+    );
+    return () => {
+      unsub();
+      setData(DATOS_INICIALES);
+      setCargando(true);
+      ultimoSincronizado.current = null;
+    };
+  }, [usuario]);
+
+  // Autoguardado con debounce. No espera el ack del servidor: la escritura queda
+  // en la caché local de Firestore y sincroniza sola al volver la conexión.
+  useEffect(() => {
+    if (cargando || !usuario) return;
+    const json = JSON.stringify(data);
+    if (json === ultimoSincronizado.current) return;
     setEstadoGuardado("guardando");
-    const timer = setTimeout(async () => {
-      try {
-        await guardarDatos(data);
-        setEstadoGuardado("ok");
-      } catch {
-        setEstadoGuardado("error");
-      }
+    const timer = setTimeout(() => {
+      guardarDatos(usuario.uid, data).catch(() => setEstadoGuardado("error"));
+      ultimoSincronizado.current = json;
+      setEstadoGuardado("ok");
     }, 700);
     return () => clearTimeout(timer);
-  }, [data, cargando]);
+  }, [data, cargando, usuario]);
 
   const setMeta = (campo, valor) =>
     setData((d) => ({ ...d, metas: { ...d.metas, [campo]: valor === "" ? "" : Number(valor) } }));
@@ -87,7 +112,9 @@ export default function App() {
     [data, ult, prev, ritmoSem, hoy],
   );
 
-  if (cargando) {
+  if (usuario === null) return <Login />;
+
+  if (usuario === undefined || cargando) {
     return (
       <div
         style={{
@@ -153,15 +180,40 @@ export default function App() {
               Tracker
             </span>
           </div>
-          <Chip
-            color={estadoGuardado === "error" ? C.ambar : estadoGuardado === "guardando" ? C.indigo : C.verde}
-          >
-            {estadoGuardado === "error"
-              ? "Sin guardar"
-              : estadoGuardado === "guardando"
-                ? "Guardando…"
-                : "Sincronizado ✓"}
-          </Chip>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Chip
+              color={estadoGuardado === "error" ? C.ambar : estadoGuardado === "guardando" ? C.indigo : C.verde}
+            >
+              {estadoGuardado === "error"
+                ? "Sin guardar"
+                : estadoGuardado === "guardando"
+                  ? "Guardando…"
+                  : "Sincronizado ✓"}
+            </Chip>
+            {usuario.photoURL && (
+              <img
+                src={usuario.photoURL}
+                alt=""
+                referrerPolicy="no-referrer"
+                style={{ width: 26, height: 26, borderRadius: "50%", border: "1px solid " + C.borde }}
+              />
+            )}
+            <button
+              onClick={() => cerrarSesion()}
+              title="Cerrar sesión"
+              aria-label="Cerrar sesión"
+              style={{
+                background: "none",
+                border: "none",
+                color: C.tenue,
+                padding: 4,
+                display: "flex",
+                alignItems: "center",
+              }}
+            >
+              <LogOut size={15} />
+            </button>
+          </div>
         </div>
         {tab === "hoy" && <Hoy data={data} ult={ult} prev={prev} ritmo={ritmo} hoy={hoy} tips={tips} />}
         {tab === "registro" && (

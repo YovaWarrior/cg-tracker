@@ -1,6 +1,6 @@
 // Coach CG-01: panel lateral en desktop (robot SVG animado o visor 3D de Spline)
 // y mini-bot flotante en móvil. Lee los datos del tracker para generar mensajes.
-import { cargarDatos } from "../lib/storage";
+import { cargarDatosLocales, datosEnCache } from "../lib/storage";
 
 const SCENE = "https://prod.spline.design/kZDDjO5HuC9GJUM2/scene.splinecode";
 const VIEWER_SRC = "https://unpkg.com/@splinetool/viewer/build/spline-viewer.js";
@@ -29,15 +29,17 @@ function fechaCorta(d) {
   }
 }
 function getData() {
-  return cargarDatos().then(function (d) {
-    if (d) return d;
-    return {
+  // Lee la copia en memoria que mantiene el storage (sin tocar Firestore);
+  // si todavía no hay sesión, cae al localStorage de la versión anterior.
+  const d = datosEnCache() || cargarDatosLocales();
+  return Promise.resolve(
+    d || {
       perfil: { nombre: "Carlos" },
       metas: { kcal: 1800, proteina: 150, agua: 3, ejercicio: 30, fase1: 80, pesoFinal: 77 },
       cuerpo: [],
       diario: {},
-    };
-  });
+    },
+  );
 }
 function pref(k, v) {
   try {
