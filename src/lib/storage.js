@@ -3,13 +3,21 @@
 // la lectura de localStorage solo para migrar datos de la versión anterior.
 import { doc, onSnapshot, serverTimestamp, setDoc } from "firebase/firestore";
 import { db } from "./firebase";
-import { DATOS_INICIALES, STORAGE_KEY } from "./constantes";
+import { STORAGE_KEY } from "./constantes";
+import { normalizarDatos } from "./datos";
+
+export { fusionarDatos, normalizarDatos } from "./datos";
 
 let cacheDatos = null;
 
 /** Última versión conocida de los datos (para el coach); puede ser null */
 export function datosEnCache() {
   return cacheDatos;
+}
+
+/** Permite al coach reflejar ediciones locales antes de que se confirmen en Firestore */
+export function actualizarCache(datos) {
+  if (datos) cacheDatos = datos;
 }
 
 /** Datos de la versión localStorage (migración y fallback sin sesión) */
@@ -20,22 +28,6 @@ export function cargarDatosLocales() {
   } catch {
     return null;
   }
-}
-
-/** Mezcla lo guardado con los datos base para tolerar campos faltantes */
-export function normalizarDatos(guardado) {
-  if (!guardado) return DATOS_INICIALES;
-  return {
-    ...DATOS_INICIALES,
-    ...guardado,
-    perfil: { ...DATOS_INICIALES.perfil, ...(guardado.perfil || {}) },
-    metas: { ...DATOS_INICIALES.metas, ...(guardado.metas || {}) },
-    cuerpo:
-      Array.isArray(guardado.cuerpo) && guardado.cuerpo.length
-        ? guardado.cuerpo
-        : DATOS_INICIALES.cuerpo,
-    diario: guardado.diario || {},
-  };
 }
 
 /**
