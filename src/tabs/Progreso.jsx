@@ -1,11 +1,12 @@
 // Pestaña "Progreso": resumen del corte, gráficas e historial de mediciones
-import { ClipboardList, Flame, Trash2, TrendingDown, Weight } from "lucide-react";
+import { Activity, ClipboardList, Flame, Trash2, TrendingDown, Weight } from "lucide-react";
 import { C } from "../lib/constantes";
 import { esNumero, fechaCorta, fechaLarga, fmt1, numeroONulo } from "../lib/fechas";
-import { CardHeader, TituloGradiente } from "../components/ui";
+import { CardHeader, Chip, TituloGradiente } from "../components/ui";
 import { GraficaGrasa, GraficaPeso } from "../components/Graficas";
+import HistorialHabitos from "../components/HistorialHabitos";
 
-export default function Progreso({ data, cuerpo, ult, ritmo, borrarMedicion }) {
+export default function Progreso({ data, cuerpo, ult, ritmo, hoy, racha, borrarMedicion }) {
   const metas = data.metas;
   // `cuerpo` llega ya filtrado y ordenado desde App; usar data.cuerpo crudo
   // dejaba el "primer pesaje" y las gráficas a merced del orden de guardado.
@@ -129,7 +130,18 @@ export default function Progreso({ data, cuerpo, ult, ritmo, borrarMedicion }) {
         </div>
       )}
 
-      <div className="glass fade-up" style={{ padding: 20, animationDelay: ".2s" }}>
+      <div className="glass fade-up" style={{ padding: 20, animationDelay: ".18s" }}>
+        <CardHeader
+          Icon={Activity}
+          color={C.ambar}
+          extra={racha >= 2 ? <Chip color={C.ambar}>racha de {racha} días</Chip> : null}
+        >
+          Hábitos diarios
+        </CardHeader>
+        <HistorialHabitos diario={data.diario} metas={metas} hoy={hoy} />
+      </div>
+
+      <div className="glass fade-up" style={{ padding: 20, animationDelay: ".24s" }}>
         <CardHeader Icon={ClipboardList} color={C.indigo}>
           Mediciones
         </CardHeader>
