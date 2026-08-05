@@ -10,8 +10,8 @@ import {
   Utensils,
   Zap,
 } from "lucide-react";
-import { C, FACTOR_ACTIVIDAD, KCAL_POR_KG_GRASA } from "./constantes";
-import { aFecha, diasEntre, esNumero, fmt1, numeroONulo } from "./fechas";
+import { C, FACTOR_ACTIVIDAD, KCAL_POR_GRAMO, KCAL_POR_KG_GRASA, MACROS } from "./constantes";
+import { aFecha, aISO, diasEntre, esNumero, fmt1, numeroONulo } from "./fechas";
 
 /**
  * Horizonte máximo de una proyección lineal. Más allá de ~13 meses la
@@ -140,6 +140,151 @@ export function calcularRitmo(cuerpo, metaKg) {
     }
   }
   return { ritmoSem: pendiente * 7, dias, fecha, lejos, pesajes: ultimos.length };
+}
+
+/**
+ * Macros del día: gramos, energía que aporta cada uno y su reparto.
+ * Ojo con los nombres: `grasas` en el diario son gramos comidos, mientras que
+ * `grasa` en una medición de báscula es el porcentaje de grasa corporal.
+ */
+export function macrosDelDia(dia) {
+  const registro = dia || {};
+  const items = MACROS.map((macro) => {
+    const gramos = numeroONulo(registro[macro.campo]);
+    return {
+      ...macro,
+      gramos,
+      kcal: gramos == null ? null : gramos * KCAL_POR_GRAMO[macro.campo],
+    };
+  });
+  const kcalMacros = items.reduce((total, item) => total + (item.kcal || 0), 0);
+  const conDato = items.filter((item) => item.gramos != null).length;
+  return {
+    items: items.map((item) => ({
+      ...item,
+      pct: kcalMacros > 0 && item.kcal != null ? (item.kcal / kcalMacros) * 100 : null,
+    })),
+    kcalMacros: conDato > 0 ? kcalMacros : null,
+    completo: conDato === MACROS.length,
+    parcial: conDato > 0 && conDato < MACROS.length,
+  };
+}
+
+/**
+ * Reparto de macros que implica una meta, para comparar contra lo real.
+ * Devuelve null si falta alguna de las tres metas.
+ */
+export function macrosMeta(metas) {
+  const items = MACROS.map((macro) => {
+    const gramos = numeroONulo(metas && metas[macro.campo]);
+    return { ...macro, gramos, kcal: gramos == null ? null : gramos * KCAL_POR_GRAMO[macro.campo] };
+  });
+  if (items.some((item) => item.gramos == null)) return null;
+  const kcalMacros = items.reduce((total, item) => total + item.kcal, 0);
+  return {
+    items: items.map((item) => ({ ...item, pct: (item.kcal / kcalMacros) * 100 })),
+    kcalMacros,
+  };
+}
+
+/**
+ * Serie continua de un campo del diario para los últimos `dias`.
+ * Incluye los días sin registro con valor null, para que las gráficas muestren
+ * los huecos en vez de disimularlos juntando los puntos que sí existen.
+ */
+export function serieDiaria(diario, campo, hoy, dias = 30) {
+  const fin = aFecha(hoy);
+  if (!fin || !Number.isFinite(dias) || dias < 1) return [];
+  const salida = [];
+  for (let i = dias - 1; i >= 0; i--) {
+    const dia = new Date(fin.getTime());
+    dia.setDate(dia.getDate() - i);
+    const fecha = aISO(dia);
+    const registro = (diario && diario[fecha]) || null;
+    salida.push({
+      fecha,
+      t: aFecha(fecha).getTime(),
+      valor: registro ? numeroONulo(registro[campo]) : null,
+      registrado: !!registro && Object.values(registro).some(esNumero),
+    });
+  }
+  return salida;
+}
+
+/** Margen relativo dentro del que se da por cumplida una meta de tipo "objetivo" */
+export const MARGEN_OBJETIVO = 0.15;
+
+/**
+ * ¿Este valor cumple la meta? Depende de qué clase de meta sea:
+ * un mínimo a alcanzar (proteína, agua), un techo a no pasar (calorías) o un
+ * objetivo al que acercarse (carbos, grasas). Medirlos todos como "≥ meta"
+ * daba por incumplidos justo los días buenos de las métricas tipo techo.
+ */
+export function cumpleMeta(valor, meta, tipo = "minimo") {
+  const objetivo = numeroONulo(meta);
+  if (!esNumero(valor) || objetivo == null || objetivo <= 0) return null;
+  const v = Number(valor);
+  if (tipo === "techo") return v <= objetivo;
+  if (tipo === "objetivo") return Math.abs(v - objetivo) <= objetivo * MARGEN_OBJETIVO;
+  return v >= objetivo;
+}
+
+/** Promedio, cobertura y cumplimiento de meta sobre una serie diaria */
+export function resumenPeriodo(serie, meta, tipo = "minimo") {
+  const conDato = (serie || []).filter((punto) => esNumero(punto.valor));
+  if (!conDato.length) return null;
+  const valores = conDato.map((punto) => Number(punto.valor));
+  const objetivo = numeroONulo(meta);
+  const cumplidos =
+    objetivo != null && objetivo > 0
+      ? valores.filter((v) => cumpleMeta(v, objetivo, tipo)).length
+      : null;
+  return {
+    promedio: valores.reduce((a, b) => a + b, 0) / valores.length,
+    total: valores.reduce((a, b) => a + b, 0),
+    dias: conDato.length,
+    diasPeriodo: serie.length,
+    maximo: Math.max(...valores),
+    minimo: Math.min(...valores),
+    cumplidos,
+    pctCumplimiento: cumplidos == null ? null : (cumplidos / conDato.length) * 100,
+  };
+}
+
+/** Promedio por día de la semana (0 = domingo), para ver patrones semanales */
+export function promedioPorDiaSemana(serie) {
+  const acumulado = Array.from({ length: 7 }, () => ({ suma: 0, dias: 0 }));
+  (serie || []).forEach((punto) => {
+    if (!esNumero(punto.valor)) return;
+    const fecha = aFecha(punto.fecha);
+    if (!fecha) return;
+    const slot = acumulado[fecha.getDay()];
+    slot.suma += Number(punto.valor);
+    slot.dias += 1;
+  });
+  return acumulado.map((slot, indice) => ({
+    diaSemana: indice,
+    promedio: slot.dias ? slot.suma / slot.dias : null,
+    dias: slot.dias,
+  }));
+}
+
+/**
+ * Días consecutivos con algo registrado, contando hacia atrás desde hoy.
+ * Que hoy todavía esté vacío no corta una racha que venía de ayer.
+ */
+export function rachaRegistro(diario, hoy, maxDias = 365) {
+  const cursor = aFecha(hoy);
+  if (!diario || !cursor) return 0;
+  let racha = 0;
+  for (let i = 0; i < maxDias; i++) {
+    const registro = diario[aISO(cursor)];
+    const tieneDatos = !!registro && Object.values(registro).some((v) => esNumero(v) && Number(v) > 0);
+    if (tieneDatos) racha += 1;
+    else if (i > 0) break;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return racha;
 }
 
 /** Hasta 3 tips priorizados según los datos del día y la tendencia */
