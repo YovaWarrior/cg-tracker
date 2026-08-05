@@ -2,7 +2,16 @@
 // y mini-bot flotante en móvil. Lee los datos del tracker para generar mensajes.
 import { cargarDatosLocales, datosEnCache } from "../lib/storage";
 import { DATOS_INICIALES } from "../lib/constantes";
-import { calcularRitmo, presupuesto, tendenciaPeso } from "../lib/calculos";
+import {
+  calcularRitmo,
+  macrosDelDia,
+  presupuesto,
+  promedioPorDiaSemana,
+  rachaRegistro,
+  resumenPeriodo,
+  serieDiaria,
+  tendenciaPeso,
+} from "../lib/calculos";
 import {
   esNumero,
   etiquetaLapso,
@@ -17,6 +26,24 @@ const SCENE = "https://prod.spline.design/kZDDjO5HuC9GJUM2/scene.splinecode";
 const VIEWER_SRC = "https://unpkg.com/@splinetool/viewer/build/spline-viewer.js";
 const DESK = window.matchMedia("(min-width:1180px)");
 const RM = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Hábitos sobre los que el coach comenta tendencias y patrones semanales */
+const METRICAS_COACH = [
+  { campo: "proteina", label: "Proteína", unidad: "g" },
+  { campo: "agua", label: "Agua", unidad: "L", decimal: true },
+  { campo: "ejercicio", label: "Ejercicio", unidad: "min" },
+  { campo: "pasos", label: "Pasos", unidad: "pasos" },
+];
+
+const DIAS_SEMANA = [
+  "domingos",
+  "lunes",
+  "martes",
+  "miércoles",
+  "jueves",
+  "viernes",
+  "sábados",
+];
 
 /* ───────── utilidades ───────── */
 function getData() {
@@ -129,26 +156,84 @@ function buildMsgs(d) {
     if (falta.length) msgs.push("Anillos al " + pct + "%. Te falta: " + falta.slice(0, 2).join(" y ") + ".");
   } else msgs.push("¡Anillos completos! Día redondo. 🏆");
 
-  let racha = 0;
-  const cur = new Date(hoy + "T12:00:00");
-  for (let j = 0; j < 60; j++) {
-    const k =
-      cur.getFullYear() +
-      "-" +
-      String(cur.getMonth() + 1).padStart(2, "0") +
-      "-" +
-      String(cur.getDate()).padStart(2, "0");
-    if (d.diario && d.diario[k] && Object.keys(d.diario[k]).length) {
-      racha++;
-      cur.setDate(cur.getDate() - 1);
-    } else if (j === 0) {
-      // Que hoy todavía esté vacío no corta una racha que venía de ayer
-      cur.setDate(cur.getDate() - 1);
-    } else {
-      break;
-    }
-  }
+  const racha = rachaRegistro(d.diario, hoy);
   if (racha >= 2) msgs.push("Racha de " + racha + " días registrando. No la dejés caer.");
+
+  // Mensajes derivados del historial — antes el coach solo miraba el día de hoy
+  METRICAS_COACH.forEach(function (metrica) {
+    const meta = numeroONulo(m[metrica.campo]);
+    if (meta == null || meta <= 0) return;
+    const serie = serieDiaria(d.diario, metrica.campo, hoy, 7);
+    const resumen = resumenPeriodo(serie, meta);
+    if (!resumen || resumen.dias < 4) return;
+    const promedio = metrica.decimal ? fmt1(resumen.promedio) : fmtEntero(resumen.promedio);
+    if (resumen.pctCumplimiento >= 85) {
+      msgs.push(
+        "Semana sólida en " +
+          metrica.label +
+          ": promediás " +
+          promedio +
+          " " +
+          metrica.unidad +
+          " y cumpliste " +
+          Math.round(resumen.pctCumplimiento) +
+          "% de los días.",
+      );
+    } else if (resumen.pctCumplimiento <= 40) {
+      msgs.push(
+        metrica.label +
+          " floja esta semana: " +
+          promedio +
+          " " +
+          metrica.unidad +
+          " de promedio contra una meta de " +
+          (metrica.decimal ? fmt1(meta) : fmtEntero(meta)) +
+          ". Es el ajuste con más margen ahora mismo.",
+      );
+    }
+  });
+
+  // Patrón semanal: qué día se te complica, con al menos 3 semanas de datos
+  METRICAS_COACH.forEach(function (metrica) {
+    const meta = numeroONulo(m[metrica.campo]);
+    if (meta == null || meta <= 0) return;
+    const serie = serieDiaria(d.diario, metrica.campo, hoy, 28);
+    const porDia = promedioPorDiaSemana(serie).filter(function (dia) {
+      return dia.promedio != null && dia.dias >= 3;
+    });
+    if (porDia.length < 5) return;
+    const peor = porDia.reduce(function (a, b) {
+      return b.promedio < a.promedio ? b : a;
+    });
+    if (peor.promedio >= meta * 0.8) return;
+    msgs.push(
+      "Los " +
+        DIAS_SEMANA[peor.diaSemana] +
+        " son tu punto flojo en " +
+        metrica.label.toLowerCase() +
+        ": " +
+        (metrica.decimal ? fmt1(peor.promedio) : fmtEntero(peor.promedio)) +
+        " " +
+        metrica.unidad +
+        " de promedio. Planificá ese día con antelación.",
+    );
+  });
+
+  const macros = macrosDelDia(dia);
+  if (macros.completo && macros.kcalMacros > 0) {
+    const proteina = macros.items.find(function (i) {
+      return i.campo === "proteina";
+    });
+    msgs.push(
+      "Hoy llevás " +
+        fmtEntero(macros.kcalMacros) +
+        " kcal en macros, con " +
+        Math.round(proteina.pct) +
+        "% viniendo de proteína.",
+    );
+  } else if (macros.parcial) {
+    msgs.push("Te faltan macros por anotar hoy. Con proteína, carbos y grasas te calculo las calorías solo.");
+  }
   if (ult && ult.fecha !== hoy && h < 11) msgs.push("¿Ya pasaste por la báscula? En ayunas marca mejor.");
   const presu = presupuesto(d.perfil, m);
   if (numeroONulo(m.kcal) != null) {
@@ -419,8 +504,6 @@ function nextMsg() {
         msgEl.classList.remove("out");
       }, 340);
     }
-    const mb = document.getElementById("cgx-mini-bubble");
-    if (mb && mb.classList.contains("on")) mb.textContent = txt;
   });
 }
 
@@ -492,21 +575,93 @@ function initSpline() {
   }
 }
 
-/* ───────── mini-bot móvil ───────── */
+/* ───────── coach móvil: botón flotante + hoja inferior ───────── */
 let mini = null,
-  miniBubble = null,
-  miniTimer = null;
+  scrim = null,
+  sheet = null,
+  sheetMsg = null,
+  sheetDots = null,
+  sheetMsgs = [],
+  sheetIdx = 0;
+
+const DOTS_VISIBLES = 6;
+
+function pintarSheet() {
+  if (!sheetMsg || !sheetMsgs.length) return;
+  const texto = sheetMsgs[sheetIdx % sheetMsgs.length];
+  sheetMsg.classList.add("out");
+  setTimeout(function () {
+    sheetMsg.textContent = texto;
+    sheetMsg.classList.remove("out");
+  }, 180);
+  if (sheetDots) {
+    const total = Math.min(DOTS_VISIBLES, sheetMsgs.length);
+    const activo = sheetIdx % sheetMsgs.length % total;
+    sheetDots.innerHTML = Array.from({ length: total })
+      .map(function (_, i) {
+        return '<i class="' + (i === activo ? "on" : "") + '"></i>';
+      })
+      .join("");
+  }
+}
+
+function abrirSheet() {
+  getData().then(function (d) {
+    sheetMsgs = buildMsgs(d);
+    sheetIdx = 0;
+    document.documentElement.style.setProperty("--cgx-eye", moodColor(ringsPct(d)));
+    pintarSheet();
+    if (scrim) scrim.classList.add("on");
+    if (sheet) sheet.classList.add("on");
+  });
+}
+
+function cerrarSheet() {
+  if (scrim) scrim.classList.remove("on");
+  if (sheet) sheet.classList.remove("on");
+}
+
 function buildMini() {
   if (mini) return;
+
   mini = document.createElement("button");
   mini.id = "cgx-mini";
   mini.type = "button";
-  mini.setAttribute("aria-label", "Coach CG-01");
+  mini.setAttribute("aria-label", "Abrir Coach CG-01");
   mini.innerHTML = botSVG(false);
-  miniBubble = document.createElement("div");
-  miniBubble.id = "cgx-mini-bubble";
-  document.body.appendChild(miniBubble);
+
+  scrim = document.createElement("div");
+  scrim.id = "cgx-scrim";
+
+  sheet = document.createElement("div");
+  sheet.id = "cgx-sheet";
+  sheet.setAttribute("role", "dialog");
+  sheet.setAttribute("aria-label", "Coach CG-01");
+  sheet.innerHTML =
+    '<div class="cgx-grip"></div>' +
+    '<div class="cgx-sheet-top">' +
+    '<div class="cgx-sheet-av">' +
+    botSVG(false) +
+    "</div>" +
+    "<div>" +
+    '<div class="cgx-sheet-name">Coach CG-01</div>' +
+    '<div class="cgx-eyebrow"><span class="cgx-dot"></span>en línea</div>' +
+    "</div>" +
+    "</div>" +
+    '<div id="cgx-sheet-msg">Cargando tus datos…</div>' +
+    '<div class="cgx-sheet-dots" id="cgx-sheet-dots"></div>' +
+    '<div class="cgx-sheet-acts">' +
+    '<button class="cgx-sheet-btn sec" id="cgx-sheet-close" type="button">Cerrar</button>' +
+    '<button class="cgx-sheet-btn pri" id="cgx-sheet-next" type="button">Otro consejo</button>' +
+    "</div>";
+
+  document.body.appendChild(scrim);
+  document.body.appendChild(sheet);
   document.body.appendChild(mini);
+
+  sheetMsg = document.getElementById("cgx-sheet-msg");
+  sheetDots = document.getElementById("cgx-sheet-dots");
+
   const blink = mini.querySelector(".cgx-eyeblink");
   setInterval(function () {
     if (!blink) return;
@@ -515,18 +670,16 @@ function buildMini() {
       blink.classList.remove("b");
     }, 100);
   }, 4200);
-  mini.addEventListener("click", function () {
-    getData().then(function (d) {
-      const msgs = buildMsgs(d);
-      document.documentElement.style.setProperty("--cgx-eye", moodColor(ringsPct(d)));
-      miniBubble.textContent = msgs[msgIdx % msgs.length];
-      msgIdx++;
-      miniBubble.classList.add("on");
-      clearTimeout(miniTimer);
-      miniTimer = setTimeout(function () {
-        miniBubble.classList.remove("on");
-      }, 7000);
-    });
+
+  mini.addEventListener("click", abrirSheet);
+  scrim.addEventListener("click", cerrarSheet);
+  document.getElementById("cgx-sheet-close").addEventListener("click", cerrarSheet);
+  document.getElementById("cgx-sheet-next").addEventListener("click", function () {
+    sheetIdx++;
+    pintarSheet();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") cerrarSheet();
   });
 }
 
