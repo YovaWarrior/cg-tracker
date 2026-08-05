@@ -2,7 +2,7 @@
 import { Dumbbell, Moon, Target, User, Utensils, Zap } from "lucide-react";
 import { C } from "../lib/constantes";
 import { esNumero, fmt1, fmtEntero, numeroONulo } from "../lib/fechas";
-import { composicion, grasaProyectada, presupuesto } from "../lib/calculos";
+import { composicion, grasaProyectada, macrosMeta, presupuesto } from "../lib/calculos";
 import { CampoNumero, CampoTexto, CardHeader, Chip, TituloGradiente } from "../components/ui";
 
 export default function Plan({ data, setMeta, setPerfil, cuerpo, ult }) {
@@ -13,6 +13,12 @@ export default function Plan({ data, setMeta, setPerfil, cuerpo, ult }) {
   // Todo lo que sigue se deriva de tus mediciones y metas actuales: los números
   // quemados en el texto seguían describiendo la composición del primer pesaje.
   const presu = presupuesto(perfil, metas);
+  const metaMacros = macrosMeta(metas);
+  // Si el reparto de macros no se acerca a la meta de calorías, uno de los dos está mal
+  const desfaseMetas =
+    metaMacros && numeroONulo(metas.kcal) != null
+      ? Math.abs(metaMacros.kcalMacros - Number(metas.kcal)) / Number(metas.kcal) > 0.1
+      : false;
   const comp = composicion(ult);
   const grasaProy = grasaProyectada(ult, pesoFinal);
   const inicio = cuerpo[0];
@@ -67,6 +73,14 @@ export default function Plan({ data, setMeta, setPerfil, cuerpo, ult }) {
       titulo: "Nutrición",
       lineas: [
         fmtEntero(metas.kcal) + " kcal con " + fmtEntero(metas.proteina) + " g de proteína repartidos en 3–4 comidas",
+        metaMacros
+          ? "Reparto: " +
+            metaMacros.items.map((m) => fmtEntero(m.gramos) + " g de " + m.label.toLowerCase()).join(", ") +
+            " — " +
+            fmtEntero(metaMacros.kcalMacros) +
+            " kcal en total" +
+            (desfaseMetas ? " (no cuadra con tu meta de calorías, revisá los números)" : "")
+          : "Definí tus metas de carbohidratos y grasas abajo para ver el reparto de macros",
         "Combo chapín alto en proteína: pechuga, huevos, frijoles, queso fresco",
         "Tortillas: 2–3 por tiempo, no la canasta entera",
         "Fibra 25–30 g y " + fmt1(metas.agua) + " L de agua — claves directas contra la grasa visceral",
@@ -266,6 +280,8 @@ export default function Plan({ data, setMeta, setPerfil, cuerpo, ult }) {
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 13 }}>
           <CampoNumero label="Calorías diarias" sufijo="kcal" min={0} value={metas.kcal} onChange={(v) => setMeta("kcal", v)} />
           <CampoNumero label="Proteína diaria" sufijo="g" min={0} value={metas.proteina} onChange={(v) => setMeta("proteina", v)} />
+          <CampoNumero label="Carbohidratos" sufijo="g" min={0} value={metas.carbos} onChange={(v) => setMeta("carbos", v)} />
+          <CampoNumero label="Grasas" sufijo="g" min={0} value={metas.grasas} onChange={(v) => setMeta("grasas", v)} />
           <CampoNumero label="Ejercicio diario" sufijo="min" min={0} value={metas.ejercicio} onChange={(v) => setMeta("ejercicio", v)} />
           <CampoNumero label="Agua diaria" sufijo="L" step="0.25" min={0} value={metas.agua} onChange={(v) => setMeta("agua", v)} />
           <CampoNumero label="Pasos diarios" min={0} value={metas.pasos} onChange={(v) => setMeta("pasos", v)} />

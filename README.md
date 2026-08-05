@@ -49,9 +49,31 @@ src/
   coach/       Coach CG-01 (robot SVG/Spline 3D, vanilla JS)
 ```
 
+## Funcionalidades
+
+- **Hoy** — peso y tendencia, anillos de proteína/ejercicio/agua, presupuesto calórico,
+  reparto de macronutrientes, composición corporal y tips del coach.
+- **Registro** — comida del día (calorías, proteína, carbohidratos y grasas), actividad,
+  agua y medición de báscula por fecha.
+- **Progreso** — resumen del corte, gráficas de peso y grasa, e historial de hábitos con
+  evolución diaria, promedios, cumplimiento y patrón por día de la semana.
+- **Plan** — fases del corte, guías, metas y perfil editables.
+- **Coach CG-01** — panel lateral en escritorio y hoja inferior en móvil, con mensajes
+  derivados de tus datos y tu historial.
+
 ## Criterios de los cálculos
 
 Decisiones que conviene tener a mano al tocar `src/lib/calculos.js`:
+
+- **Macronutrientes**: `grasas` y `carbos` en `diario` son gramos consumidos; `grasa` en una
+  medición de báscula es el porcentaje de grasa corporal. Las kcal se derivan con los factores
+  de Atwood (4/4/9) y se comparan con las calorías registradas para detectar olvidos.
+- **Tipos de meta**: `cumpleMeta` distingue un mínimo a alcanzar (proteína, agua, ejercicio,
+  pasos), un techo a no pasar (calorías) y un objetivo al que acercarse dentro de un ±15%
+  (carbohidratos, grasas). Medirlas todas como "≥ meta" daba por incumplidos justo los días
+  buenos de las métricas tipo techo.
+- **Series diarias**: `serieDiaria` devuelve un punto por día del periodo, con `null` en los
+  días sin registro, para que las gráficas muestren los huecos en lugar de disimularlos.
 
 - **Ritmo semanal**: regresión lineal sobre los últimos 5 pesajes (`VENTANA_RITMO`).
   El coach usa exactamente la misma función, para no mostrar dos cifras distintas.

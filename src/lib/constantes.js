@@ -24,6 +24,20 @@ export const FACTOR_ACTIVIDAD = 1.35;
 export const KCAL_POR_KG_GRASA = 7700;
 
 /**
+ * Energía por gramo de cada macronutriente (factores de Atwood).
+ * `grasas` y `carbos` en el diario son gramos consumidos — distinto de
+ * `grasa` en una medición de báscula, que es el % de grasa corporal.
+ */
+export const KCAL_POR_GRAMO = { proteina: 4, carbos: 4, grasas: 9 };
+
+/** Orden y presentación de los macros en la UI */
+export const MACROS = [
+  { campo: "proteina", label: "Proteína", color: C.rosa },
+  { campo: "carbos", label: "Carbohidratos", color: C.ambar },
+  { campo: "grasas", label: "Grasas", color: C.violeta },
+];
+
+/**
  * Rangos plausibles para una medición de báscula. Fuera de esto es un error de
  * tecleo, y un solo dato absurdo contamina el ritmo, la proyección y las gráficas.
  */
@@ -43,6 +57,8 @@ export const DATOS_INICIALES = {
   metas: {
     kcal: 1800,
     proteina: 150,
+    carbos: 165,
+    grasas: 60,
     agua: 3,
     ejercicio: 30,
     pasos: 8000,

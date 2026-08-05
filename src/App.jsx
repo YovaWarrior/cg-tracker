@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LogOut } from "lucide-react";
 import { C, DATOS_INICIALES } from "./lib/constantes";
 import { numeroONulo } from "./lib/fechas";
-import { calcularRitmo, generarTips, pesajesValidos, tendenciaPeso } from "./lib/calculos";
+import {
+  calcularRitmo,
+  generarTips,
+  pesajesValidos,
+  rachaRegistro,
+  tendenciaPeso,
+} from "./lib/calculos";
 import { alCambiarUsuario, cerrarSesion } from "./lib/firebase";
 import {
   actualizarCache,
@@ -174,6 +180,7 @@ export default function App() {
     [cuerpoOrdenado, data.metas.fase1],
   );
   const tendencia = useMemo(() => tendenciaPeso(cuerpoOrdenado), [cuerpoOrdenado]);
+  const racha = useMemo(() => rachaRegistro(data.diario, hoy), [data.diario, hoy]);
   const ritmoSem = ritmo ? ritmo.ritmoSem : null;
   const tips = useMemo(
     () => generarTips(data, ult, prev, ritmoSem, hoy, hora),
@@ -298,6 +305,7 @@ export default function App() {
             hoy={hoy}
             hora={hora}
             nombre={nombre}
+            racha={racha}
             tips={tips}
           />
         )}
@@ -310,6 +318,8 @@ export default function App() {
             cuerpo={cuerpoOrdenado}
             ult={ult}
             ritmo={ritmo}
+            hoy={hoy}
+            racha={racha}
             borrarMedicion={borrarMedicion}
           />
         )}

@@ -1,15 +1,16 @@
 // Pestaña "Hoy": saludo, peso actual, anillos, presupuesto, métricas y tips
 import { useRef, useState } from "react";
-import { Flame, Sparkles, TrendingDown, Utensils } from "lucide-react";
+import { Flame, Sparkles, TrendingDown, Utensils, Wheat } from "lucide-react";
 import { C } from "../lib/constantes";
 import { esNumero, etiquetaLapso, fechaCorta, fechaLarga, fmt1, fmtEntero, numeroONulo } from "../lib/fechas";
-import { delta, nivelGrasa, nivelVisceral, presupuesto } from "../lib/calculos";
+import { delta, macrosDelDia, nivelGrasa, nivelVisceral, presupuesto } from "../lib/calculos";
 import { CardHeader, Chip, TituloGradiente } from "../components/ui";
 import AnillosHoy from "../components/AnillosHoy";
+import Macros from "../components/Macros";
 import PresupuestoCalorico from "../components/PresupuestoCalorico";
 import StatCard from "../components/StatCard";
 
-export default function Hoy({ data, ult, prev, ritmo, tendencia, hoy, hora, nombre, tips }) {
+export default function Hoy({ data, ult, prev, ritmo, tendencia, hoy, hora, nombre, racha, tips }) {
   const cardRef = useRef(null);
   const [foco, setFoco] = useState({ x: 50, y: 40, o: 0 });
   const dia = data.diario[hoy] || {};
@@ -18,6 +19,7 @@ export default function Hoy({ data, ult, prev, ritmo, tendencia, hoy, hora, nomb
   const metaFase1 = numeroONulo(metas.fase1);
   const faltaFase1 = ult && metaFase1 != null ? ult.peso - metaFase1 : null;
   const presu = presupuesto(data.perfil, metas);
+  const macros = macrosDelDia(dia);
   const edadCorporal = numeroONulo(data.perfil.edadCorporal);
   const anillos = [
     { label: "Proteína", val: numeroONulo(dia.proteina) || 0, meta: numeroONulo(metas.proteina), color: C.rosa, unidad: "g" },
@@ -129,6 +131,11 @@ export default function Hoy({ data, ult, prev, ritmo, tendencia, hoy, hora, nomb
                   <Sparkles size={13} /> {ult.score} pts corporales
                 </Chip>
               )}
+              {racha >= 2 && (
+                <Chip color={C.ambar}>
+                  <Flame size={13} /> {racha} días de racha
+                </Chip>
+              )}
             </div>
           </div>
           {faltaFase1 != null && faltaFase1 > 0 && (
@@ -173,6 +180,15 @@ export default function Hoy({ data, ult, prev, ritmo, tendencia, hoy, hora, nomb
         </CardHeader>
         <PresupuestoCalorico consumido={dia.kcal} meta={metas.kcal} />
       </div>
+
+      {macros.kcalMacros != null && (
+        <div className="glass fade-up" style={{ padding: 20, animationDelay: ".17s" }}>
+          <CardHeader Icon={Wheat} color={C.ambar}>
+            Macros de hoy
+          </CardHeader>
+          <Macros macros={macros} metas={metas} kcalRegistradas={dia.kcal} />
+        </div>
+      )}
 
       {ult && (
         <div className="fade-up" style={{ animationDelay: ".2s" }}>

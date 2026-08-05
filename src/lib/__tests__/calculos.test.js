@@ -3,12 +3,19 @@ import {
   HORIZONTE_DIAS,
   calcularRitmo,
   composicion,
+  cumpleMeta,
   delta,
   grasaProyectada,
+  macrosDelDia,
+  macrosMeta,
   nivelGrasa,
   nivelVisceral,
   pesajesValidos,
   presupuesto,
+  promedioPorDiaSemana,
+  rachaRegistro,
+  resumenPeriodo,
+  serieDiaria,
   tendenciaPeso,
 } from "../calculos";
 import { aISO } from "../fechas";
@@ -176,5 +183,208 @@ describe("presupuesto", () => {
     const p = presupuesto({ bmr: 1733 }, { kcal: "" });
     expect(p.gasto).toBe(2340);
     expect(p.deficit).toBe(null);
+  });
+});
+
+describe("macrosDelDia", () => {
+  it("convierte gramos a kcal con 4/4/9", () => {
+    const m = macrosDelDia({ proteina: 150, carbos: 165, grasas: 60 });
+    // 150*4 + 165*4 + 60*9 = 600 + 660 + 540
+    expect(m.kcalMacros).toBe(1800);
+    expect(m.completo).toBe(true);
+  });
+
+  it("reparte el porcentaje energético entre los tres", () => {
+    const m = macrosDelDia({ proteina: 150, carbos: 165, grasas: 60 });
+    const porCampo = Object.fromEntries(m.items.map((i) => [i.campo, i.pct]));
+    expect(porCampo.proteina).toBeCloseTo(33.3, 1);
+    expect(porCampo.carbos).toBeCloseTo(36.7, 1);
+    expect(porCampo.grasas).toBeCloseTo(30, 1);
+    expect(m.items.reduce((a, i) => a + i.pct, 0)).toBeCloseTo(100, 5);
+  });
+
+  it("marca como parcial cuando falta algún macro", () => {
+    const m = macrosDelDia({ proteina: 150 });
+    expect(m.parcial).toBe(true);
+    expect(m.completo).toBe(false);
+    expect(m.kcalMacros).toBe(600);
+  });
+
+  it("sin datos no inventa kcal", () => {
+    expect(macrosDelDia({}).kcalMacros).toBe(null);
+    expect(macrosDelDia(null).kcalMacros).toBe(null);
+    // "" no es 0: un campo vacío no cuenta como macro registrado
+    expect(macrosDelDia({ proteina: "", carbos: "", grasas: "" }).kcalMacros).toBe(null);
+  });
+});
+
+describe("macrosMeta", () => {
+  it("calcula las kcal que implican las metas", () => {
+    expect(macrosMeta({ proteina: 150, carbos: 165, grasas: 60 }).kcalMacros).toBe(1800);
+  });
+
+  it("devuelve null si falta alguna meta", () => {
+    expect(macrosMeta({ proteina: 150, carbos: 165 })).toBe(null);
+    expect(macrosMeta({ proteina: 150, carbos: 165, grasas: "" })).toBe(null);
+  });
+});
+
+describe("serieDiaria", () => {
+  const diario = {
+    "2026-08-03": { proteina: 120 },
+    "2026-08-05": { proteina: 160 },
+  };
+
+  it("devuelve un punto por día, incluidos los vacíos", () => {
+    const serie = serieDiaria(diario, "proteina", "2026-08-05", 5);
+    expect(serie).toHaveLength(5);
+    expect(serie.map((p) => p.fecha)).toEqual([
+      "2026-08-01",
+      "2026-08-02",
+      "2026-08-03",
+      "2026-08-04",
+      "2026-08-05",
+    ]);
+    // Los huecos quedan en null para que la gráfica los muestre como huecos
+    expect(serie.map((p) => p.valor)).toEqual([null, null, 120, null, 160]);
+  });
+
+  it("marca qué días tienen algún registro", () => {
+    const serie = serieDiaria(diario, "agua", "2026-08-05", 3);
+    expect(serie.map((p) => p.registrado)).toEqual([true, false, true]);
+    expect(serie.every((p) => p.valor === null)).toBe(true);
+  });
+
+  it("tolera entradas inválidas", () => {
+    expect(serieDiaria(null, "proteina", "2026-08-05", 3)).toHaveLength(3);
+    expect(serieDiaria({}, "proteina", "no-es-fecha", 3)).toEqual([]);
+    expect(serieDiaria({}, "proteina", "2026-08-05", 0)).toEqual([]);
+  });
+});
+
+describe("resumenPeriodo", () => {
+  const serie = [
+    { fecha: "2026-08-01", valor: 100 },
+    { fecha: "2026-08-02", valor: null },
+    { fecha: "2026-08-03", valor: 200 },
+    { fecha: "2026-08-04", valor: 150 },
+  ];
+
+  it("promedia solo los días con dato", () => {
+    const r = resumenPeriodo(serie, 150);
+    expect(r.promedio).toBe(150);
+    expect(r.dias).toBe(3);
+    expect(r.diasPeriodo).toBe(4);
+    expect(r.maximo).toBe(200);
+    expect(r.minimo).toBe(100);
+  });
+
+  it("cuenta cumplimiento sobre los días registrados", () => {
+    const r = resumenPeriodo(serie, 150);
+    expect(r.cumplidos).toBe(2); // 200 y 150
+    expect(r.pctCumplimiento).toBeCloseTo(66.7, 1);
+  });
+
+  it("sin meta no inventa cumplimiento", () => {
+    const r = resumenPeriodo(serie, null);
+    expect(r.cumplidos).toBe(null);
+    expect(r.pctCumplimiento).toBe(null);
+  });
+
+  it("devuelve null si no hay ningún dato", () => {
+    expect(resumenPeriodo([{ fecha: "2026-08-01", valor: null }], 150)).toBe(null);
+    expect(resumenPeriodo([], 150)).toBe(null);
+  });
+});
+
+describe("promedioPorDiaSemana", () => {
+  it("agrupa por día de la semana", () => {
+    // 2026-08-03 es lunes, 2026-08-10 el lunes siguiente
+    const r = promedioPorDiaSemana([
+      { fecha: "2026-08-03", valor: 100 },
+      { fecha: "2026-08-10", valor: 200 },
+      { fecha: "2026-08-04", valor: 50 },
+    ]);
+    expect(r[1].promedio).toBe(150); // lunes
+    expect(r[1].dias).toBe(2);
+    expect(r[2].promedio).toBe(50); // martes
+    expect(r[0].promedio).toBe(null); // domingo, sin datos
+  });
+});
+
+describe("rachaRegistro", () => {
+  it("cuenta días consecutivos hacia atrás", () => {
+    const diario = {
+      "2026-08-05": { agua: 2 },
+      "2026-08-04": { proteina: 100 },
+      "2026-08-03": { kcal: 1800 },
+    };
+    expect(rachaRegistro(diario, "2026-08-05")).toBe(3);
+  });
+
+  it("un hoy vacío no corta la racha de ayer", () => {
+    const diario = { "2026-08-04": { agua: 2 }, "2026-08-03": { agua: 2 } };
+    expect(rachaRegistro(diario, "2026-08-05")).toBe(2);
+  });
+
+  it("un hueco intermedio sí la corta", () => {
+    const diario = { "2026-08-05": { agua: 2 }, "2026-08-03": { agua: 2 } };
+    expect(rachaRegistro(diario, "2026-08-05")).toBe(1);
+  });
+
+  it("los registros vacíos o en cero no cuentan", () => {
+    expect(rachaRegistro({ "2026-08-05": {} }, "2026-08-05")).toBe(0);
+    expect(rachaRegistro({ "2026-08-05": { agua: 0 } }, "2026-08-05")).toBe(0);
+    expect(rachaRegistro({ "2026-08-05": { agua: "" } }, "2026-08-05")).toBe(0);
+    expect(rachaRegistro(null, "2026-08-05")).toBe(0);
+  });
+});
+
+describe("cumpleMeta", () => {
+  it("un mínimo se cumple alcanzándolo o pasándolo", () => {
+    expect(cumpleMeta(150, 150, "minimo")).toBe(true);
+    expect(cumpleMeta(160, 150, "minimo")).toBe(true);
+    expect(cumpleMeta(140, 150, "minimo")).toBe(false);
+  });
+
+  it("un techo se cumple quedándose por debajo", () => {
+    // Calorías: superar la meta NO es cumplirla — medirlo como mínimo
+    // daba por buenos justo los días en que te pasaste
+    expect(cumpleMeta(1700, 1800, "techo")).toBe(true);
+    expect(cumpleMeta(1800, 1800, "techo")).toBe(true);
+    expect(cumpleMeta(2100, 1800, "techo")).toBe(false);
+  });
+
+  it("un objetivo se cumple dentro del margen, por arriba o por abajo", () => {
+    expect(cumpleMeta(165, 165, "objetivo")).toBe(true);
+    expect(cumpleMeta(150, 165, "objetivo")).toBe(true); // −9%
+    expect(cumpleMeta(180, 165, "objetivo")).toBe(true); // +9%
+    expect(cumpleMeta(120, 165, "objetivo")).toBe(false); // −27%
+    expect(cumpleMeta(220, 165, "objetivo")).toBe(false); // +33%
+  });
+
+  it("sin valor o sin meta devuelve null", () => {
+    expect(cumpleMeta(null, 150, "minimo")).toBe(null);
+    expect(cumpleMeta(150, null, "minimo")).toBe(null);
+    expect(cumpleMeta(150, "", "minimo")).toBe(null);
+    expect(cumpleMeta(150, 0, "minimo")).toBe(null);
+  });
+});
+
+describe("resumenPeriodo con tipo de meta", () => {
+  const serie = [
+    { fecha: "2026-08-01", valor: 1600 },
+    { fecha: "2026-08-02", valor: 1750 },
+    { fecha: "2026-08-03", valor: 2200 },
+    { fecha: "2026-08-04", valor: 2400 },
+  ];
+
+  it("cuenta al revés según sea techo o mínimo", () => {
+    expect(resumenPeriodo(serie, 1800, "techo").cumplidos).toBe(2); // 1600 y 1750
+    expect(resumenPeriodo(serie, 1800, "minimo").cumplidos).toBe(2); // 2200 y 2400
+  });
+
+  it("por defecto trata la meta como un mínimo", () => {
+    expect(resumenPeriodo(serie, 1800).cumplidos).toBe(2);
   });
 });

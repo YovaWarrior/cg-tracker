@@ -1,8 +1,9 @@
 // Pestaña "Registro": hábitos del día + medición de báscula
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ClipboardList, Minus, Plus, Weight } from "lucide-react";
+import { ClipboardList, Minus, Plus, Utensils, Weight } from "lucide-react";
 import { C, LIMITES } from "../lib/constantes";
-import { esNumero, fmt1, numeroONulo } from "../lib/fechas";
+import { esNumero, fmt1, fmtEntero, numeroONulo } from "../lib/fechas";
+import { macrosDelDia } from "../lib/calculos";
 import { BotonAjuste, CampoNumero, CardHeader, Chip, TituloGradiente } from "../components/ui";
 
 const CAMPOS_MEDICION = ["peso", "grasa", "visceral", "musculo"];
@@ -117,7 +118,8 @@ function FormBascula({ fecha, medicionExistente, guardarMedicion }) {
 
 export default function Registro({ data, setDiario, guardarMedicion, hoy }) {
   const [fecha, setFecha] = useState(hoy);
-  const dia = data.diario[fecha] || {};
+  // El `|| {}` crearía un objeto nuevo en cada render y recalcularía los macros de más
+  const dia = useMemo(() => data.diario[fecha] || {}, [data.diario, fecha]);
   const medicionExistente = data.cuerpo.find((m) => m.fecha === fecha);
   const hoyPrevio = useRef(hoy);
 
@@ -132,6 +134,7 @@ export default function Registro({ data, setDiario, guardarMedicion, hoy }) {
 
   const set = (campo, valor) => setDiario(fecha, campo, valor);
   const agua = numeroONulo(dia.agua) || 0;
+  const macros = useMemo(() => macrosDelDia(dia), [dia]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -143,8 +146,16 @@ export default function Registro({ data, setDiario, guardarMedicion, hoy }) {
       </div>
 
       <div className="glass fade-up" style={{ padding: 20, animationDelay: ".06s" }}>
-        <CardHeader Icon={ClipboardList} color={C.indigo}>
-          Hábitos diarios
+        <CardHeader
+          Icon={Utensils}
+          color={C.rosa}
+          extra={
+            macros.kcalMacros != null ? (
+              <Chip color={C.indigo}>{fmtEntero(macros.kcalMacros)} kcal en macros</Chip>
+            ) : null
+          }
+        >
+          Comida del día
         </CardHeader>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 13 }}>
           <CampoNumero
@@ -163,6 +174,34 @@ export default function Registro({ data, setDiario, guardarMedicion, hoy }) {
             onChange={(v) => set("proteina", v)}
             placeholder="150"
           />
+          <CampoNumero
+            label="Carbohidratos"
+            sufijo="g"
+            min={0}
+            value={dia.carbos}
+            onChange={(v) => set("carbos", v)}
+            placeholder="165"
+          />
+          <CampoNumero
+            label="Grasas"
+            sufijo="g"
+            min={0}
+            value={dia.grasas}
+            onChange={(v) => set("grasas", v)}
+            placeholder="60"
+          />
+        </div>
+        <div style={{ marginTop: 10, fontSize: 11.5, color: C.tenue, lineHeight: 1.5 }}>
+          Proteína y carbohidratos aportan 4 kcal por gramo; las grasas, 9. Si registrás los tres, el
+          tracker calcula solo las calorías y te avisa cuando no cuadran con lo que anotaste.
+        </div>
+      </div>
+
+      <div className="glass fade-up" style={{ padding: 20, animationDelay: ".09s" }}>
+        <CardHeader Icon={ClipboardList} color={C.indigo}>
+          Actividad y agua
+        </CardHeader>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 13 }}>
           <CampoNumero
             label="Ejercicio"
             sufijo="min"
