@@ -2,26 +2,27 @@
 import { useRef, useState } from "react";
 import { Flame, Sparkles, TrendingDown, Utensils } from "lucide-react";
 import { C } from "../lib/constantes";
-import { fechaCorta, fmt1 } from "../lib/fechas";
-import { nivelGrasa, nivelVisceral } from "../lib/calculos";
+import { esNumero, etiquetaLapso, fechaCorta, fechaLarga, fmt1, fmtEntero, numeroONulo } from "../lib/fechas";
+import { delta, nivelGrasa, nivelVisceral, presupuesto } from "../lib/calculos";
 import { CardHeader, Chip, TituloGradiente } from "../components/ui";
 import AnillosHoy from "../components/AnillosHoy";
 import PresupuestoCalorico from "../components/PresupuestoCalorico";
 import StatCard from "../components/StatCard";
 
-export default function Hoy({ data, ult, prev, ritmo, hoy, tips }) {
+export default function Hoy({ data, ult, prev, ritmo, tendencia, hoy, hora, nombre, tips }) {
   const cardRef = useRef(null);
   const [foco, setFoco] = useState({ x: 50, y: 40, o: 0 });
   const dia = data.diario[hoy] || {};
   const metas = data.metas;
-  const hora = new Date().getHours();
   const saludo = hora < 12 ? "Buenos días" : hora < 19 ? "Buenas tardes" : "Buenas noches";
-  const deltaSemana = ult && prev ? ult.peso - prev.peso : null;
-  const faltaFase1 = ult ? ult.peso - metas.fase1 : null;
+  const metaFase1 = numeroONulo(metas.fase1);
+  const faltaFase1 = ult && metaFase1 != null ? ult.peso - metaFase1 : null;
+  const presu = presupuesto(data.perfil, metas);
+  const edadCorporal = numeroONulo(data.perfil.edadCorporal);
   const anillos = [
-    { label: "Proteína", val: dia.proteina || 0, meta: metas.proteina, color: C.rosa, unidad: "g" },
-    { label: "Ejercicio", val: dia.ejercicio || 0, meta: metas.ejercicio, color: C.verde, unidad: "min" },
-    { label: "Agua", val: dia.agua || 0, meta: metas.agua, color: C.cyan, unidad: "L", dec: true },
+    { label: "Proteína", val: numeroONulo(dia.proteina) || 0, meta: numeroONulo(metas.proteina), color: C.rosa, unidad: "g" },
+    { label: "Ejercicio", val: numeroONulo(dia.ejercicio) || 0, meta: numeroONulo(metas.ejercicio), color: C.verde, unidad: "min" },
+    { label: "Agua", val: numeroONulo(dia.agua) || 0, meta: numeroONulo(metas.agua), color: C.cyan, unidad: "L", dec: true },
   ];
 
   return (
@@ -77,7 +78,7 @@ export default function Hoy({ data, ult, prev, ritmo, hoy, tips }) {
           <div style={{ fontSize: 13, color: C.sub, marginBottom: 4 }}>
             {saludo} · {fechaCorta(hoy, { weekday: "long", day: "numeric", month: "long" })}
           </div>
-          <TituloGradiente>Hola, {data.perfil.nombre}</TituloGradiente>
+          <TituloGradiente>Hola, {nombre}</TituloGradiente>
           <div style={{ display: "flex", alignItems: "flex-end", gap: 12, marginTop: 18, flexWrap: "wrap" }}>
             <div>
               <div
@@ -106,16 +107,24 @@ export default function Hoy({ data, ult, prev, ritmo, hoy, tips }) {
                 </span>
                 <span style={{ fontSize: 16, color: C.sub, fontWeight: 600 }}>kg</span>
               </div>
+              {ult && (
+                <div style={{ fontSize: 11.5, color: C.tenue, marginTop: 5 }}>
+                  Pesaje del {fechaCorta(ult.fecha)}
+                </div>
+              )}
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 7, paddingBottom: 4 }}>
-              {deltaSemana != null && (
-                <Chip color={deltaSemana <= 0 ? C.verde : C.ambar}>
-                  {deltaSemana <= 0 ? <TrendingDown size={13} /> : null}
-                  {deltaSemana <= 0 ? "−" : "+"}
-                  {fmt1(Math.abs(deltaSemana))} kg esta semana
+              {/* El lapso se rotula con los días que realmente separan los pesajes */}
+              {tendencia && (
+                <Chip color={tendencia.delta < 0 ? C.verde : tendencia.delta > 0 ? C.ambar : C.indigo}>
+                  {tendencia.delta < 0 ? <TrendingDown size={13} /> : null}
+                  {tendencia.delta === 0
+                    ? "Sin cambios "
+                    : (tendencia.delta < 0 ? "−" : "+") + fmt1(Math.abs(tendencia.delta)) + " kg "}
+                  {etiquetaLapso(tendencia.dias)}
                 </Chip>
               )}
-              {ult && ult.score != null && (
+              {ult && esNumero(ult.score) && (
                 <Chip color={C.indigo}>
                   <Sparkles size={13} /> {ult.score} pts corporales
                 </Chip>
@@ -125,15 +134,16 @@ export default function Hoy({ data, ult, prev, ritmo, hoy, tips }) {
           {faltaFase1 != null && faltaFase1 > 0 && (
             <div style={{ marginTop: 14, fontSize: 13, color: C.sub }}>
               Te faltan <span style={{ color: C.txt, fontWeight: 700 }}>{fmt1(faltaFase1)} kg</span> para
-              la Fase 1 ({metas.fase1} kg)
+              la Fase 1 ({fmt1(metaFase1)} kg)
               {ritmo && ritmo.fecha ? (
                 <span>
                   {" · llegando "}
-                  <span style={{ color: C.verde, fontWeight: 700 }}>
-                    ≈ {ritmo.fecha.toLocaleDateString("es-GT", { day: "numeric", month: "long" })}
-                  </span>
+                  {/* fechaLarga agrega el año cuando la proyección no cae en el año en curso */}
+                  <span style={{ color: C.verde, fontWeight: 700 }}>≈ {fechaLarga(ritmo.fecha)}</span>
                   {" a este ritmo"}
                 </span>
+              ) : ritmo && ritmo.lejos ? (
+                <span>{" · al ritmo actual falta más de un año: la proyección todavía no es confiable"}</span>
               ) : null}
             </div>
           )}
@@ -151,7 +161,13 @@ export default function Hoy({ data, ult, prev, ritmo, hoy, tips }) {
         <CardHeader
           Icon={Utensils}
           color={C.indigo}
-          extra={<Chip color={C.indigo}>déficit ≈ 500</Chip>}
+          extra={
+            presu && presu.deficit != null ? (
+              <Chip color={presu.deficit >= 0 ? C.indigo : C.ambar}>
+                {presu.deficit >= 0 ? "déficit" : "superávit"} ≈ {fmtEntero(Math.abs(presu.deficit))}
+              </Chip>
+            ) : null
+          }
         >
           Presupuesto calórico
         </CardHeader>
@@ -164,30 +180,28 @@ export default function Hoy({ data, ult, prev, ritmo, hoy, tips }) {
             <StatCard
               label="Grasa corporal"
               valor={fmt1(ult.grasa)}
-              unidad="%"
-              delta={prev ? ult.grasa - prev.grasa : null}
+              unidad={esNumero(ult.grasa) ? "%" : ""}
+              delta={delta(ult.grasa, prev && prev.grasa)}
               nivel={nivelGrasa(ult.grasa)}
             />
             <StatCard
               label="Grasa visceral"
-              valor={ult.visceral != null ? ult.visceral : "—"}
-              delta={prev && prev.visceral != null ? ult.visceral - prev.visceral : null}
+              valor={esNumero(ult.visceral) ? ult.visceral : "—"}
+              delta={delta(ult.visceral, prev && prev.visceral)}
               nivel={nivelVisceral(ult.visceral)}
             />
             <StatCard
               label="Masa muscular"
               valor={fmt1(ult.musculo)}
-              unidad="kg"
-              delta={prev ? ult.musculo - prev.musculo : null}
-              nivel={{ t: "Mantener", c: C.cyan }}
+              unidad={esNumero(ult.musculo) ? "kg" : ""}
+              delta={delta(ult.musculo, prev && prev.musculo)}
+              nivel={esNumero(ult.musculo) ? { t: "Mantener", c: C.cyan } : null}
               invertir
             />
-            <StatCard
-              label="Edad corporal"
-              valor={data.perfil.edadCorporal}
-              unidad="años"
-              nivel={{ t: "Excelente", c: C.verde }}
-            />
+            {/* Solo se muestra si el dato existe; antes salía siempre con un "Excelente" fijo */}
+            {edadCorporal != null && (
+              <StatCard label="Edad corporal" valor={edadCorporal} unidad="años" />
+            )}
           </div>
         </div>
       )}

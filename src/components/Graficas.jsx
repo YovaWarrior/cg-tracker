@@ -11,7 +11,9 @@ import {
   YAxis,
 } from "recharts";
 import { C } from "../lib/constantes";
-import { fechaCorta, fmt1 } from "../lib/fechas";
+import { aFecha, esNumero, fechaCorta, fmt1 } from "../lib/fechas";
+
+const MAX_TICKS_EXPLICITOS = 7;
 
 function TooltipGrafica({ active, payload, label }) {
   if (!active || !payload || !payload.length) return null;
@@ -27,7 +29,7 @@ function TooltipGrafica({ active, payload, label }) {
       }}
     >
       <div style={{ color: C.sub, marginBottom: 5, fontWeight: 600 }}>
-        {fechaCorta(label, { day: "numeric", month: "long" })}
+        {fechaCorta(label, { day: "numeric", month: "long", year: "numeric" })}
       </div>
       {payload.map((p) => (
         <div key={p.dataKey} style={{ color: p.color || C.txt, fontWeight: 700 }}>
@@ -39,11 +41,49 @@ function TooltipGrafica({ active, payload, label }) {
   );
 }
 
+/**
+ * Eje X temporal: el timestamp como número, no la fecha como categoría.
+ * Con un eje categórico todos los pesajes quedan equidistantes y un hueco de dos
+ * meses se dibuja igual que uno de un día, deformando la pendiente que se ve.
+ */
+function ejeTemporal(data) {
+  return {
+    dataKey: "t",
+    type: "number",
+    scale: "time",
+    domain: ["dataMin", "dataMax"],
+    ticks: data.length <= MAX_TICKS_EXPLICITOS ? data.map((d) => d.t) : undefined,
+    tickFormatter: (t) => fechaCorta(t),
+    tick: { fill: C.tenue, fontSize: 11 },
+    axisLine: false,
+    tickLine: false,
+  };
+}
+
+/** Dominio vertical que siempre deja visibles las líneas de meta */
+function dominioY(valores, marcas, margenInf, margenSup) {
+  const todos = valores.concat(marcas.filter(esNumero).map(Number));
+  if (!todos.length) return null;
+  return [Math.floor(Math.min(...todos) - margenInf), Math.ceil(Math.max(...todos) + margenSup)];
+}
+
+function serie(cuerpo, campo) {
+  return cuerpo
+    .filter((m) => esNumero(m[campo]) && aFecha(m.fecha))
+    .map((m) => ({ t: aFecha(m.fecha).getTime(), [campo]: Number(m[campo]) }))
+    .sort((a, b) => a.t - b.t);
+}
+
 export function GraficaPeso({ cuerpo, metas }) {
-  const data = cuerpo.map((m) => ({ fecha: m.fecha, peso: m.peso }));
-  const pesos = data.map((d) => d.peso);
-  const yMin = Math.floor(Math.min(...pesos, metas.pesoFinal) - 1.5);
-  const yMax = Math.ceil(Math.max(...pesos) + 1);
+  const data = serie(cuerpo, "peso");
+  // Con menos de dos puntos no hay línea que trazar y el dominio queda degenerado
+  if (data.length < 2) return null;
+  const dominio = dominioY(
+    data.map((d) => d.peso),
+    [metas.pesoFinal, metas.fase1],
+    1.5,
+    1,
+  );
   return (
     <div style={{ width: "100%", height: 235 }}>
       <ResponsiveContainer>
@@ -55,35 +95,34 @@ export function GraficaPeso({ cuerpo, metas }) {
             </linearGradient>
           </defs>
           <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
-          <XAxis
-            dataKey="fecha"
-            tickFormatter={(f) => fechaCorta(f)}
-            tick={{ fill: C.tenue, fontSize: 11 }}
-            axisLine={false}
-            tickLine={false}
-          />
+          <XAxis {...ejeTemporal(data)} />
           <YAxis
-            domain={[yMin, yMax]}
+            domain={dominio}
             tick={{ fill: C.tenue, fontSize: 11 }}
             axisLine={false}
             tickLine={false}
             width={46}
+            allowDecimals={false}
           />
           <Tooltip content={<TooltipGrafica />} />
-          <ReferenceLine
-            y={metas.fase1}
-            stroke={C.verde}
-            strokeDasharray="5 5"
-            strokeOpacity={0.7}
-            label={{ value: "Fase 1 · " + metas.fase1, fill: C.verde, fontSize: 11, position: "insideBottomRight" }}
-          />
-          <ReferenceLine
-            y={metas.pesoFinal}
-            stroke={C.cyan}
-            strokeDasharray="5 5"
-            strokeOpacity={0.7}
-            label={{ value: "Meta · " + metas.pesoFinal, fill: C.cyan, fontSize: 11, position: "insideBottomRight" }}
-          />
+          {esNumero(metas.fase1) && (
+            <ReferenceLine
+              y={Number(metas.fase1)}
+              stroke={C.verde}
+              strokeDasharray="5 5"
+              strokeOpacity={0.7}
+              label={{ value: "Fase 1 · " + metas.fase1, fill: C.verde, fontSize: 11, position: "insideBottomRight" }}
+            />
+          )}
+          {esNumero(metas.pesoFinal) && (
+            <ReferenceLine
+              y={Number(metas.pesoFinal)}
+              stroke={C.cyan}
+              strokeDasharray="5 5"
+              strokeOpacity={0.7}
+              label={{ value: "Meta · " + metas.pesoFinal, fill: C.cyan, fontSize: 11, position: "insideBottomRight" }}
+            />
+          )}
           <Area type="monotone" dataKey="peso" stroke="none" fill="url(#gradPeso)" />
           <Line
             type="monotone"
@@ -102,11 +141,14 @@ export function GraficaPeso({ cuerpo, metas }) {
 }
 
 export function GraficaGrasa({ cuerpo, metas }) {
-  const data = cuerpo.filter((m) => m.grasa != null).map((m) => ({ fecha: m.fecha, grasa: m.grasa }));
+  const data = serie(cuerpo, "grasa");
   if (data.length < 2) return null;
-  const valores = data.map((d) => d.grasa);
-  const yMin = Math.floor(Math.min(...valores, metas.grasaMeta) - 1);
-  const yMax = Math.ceil(Math.max(...valores) + 1);
+  const dominio = dominioY(
+    data.map((d) => d.grasa),
+    [metas.grasaMeta],
+    1,
+    1,
+  );
   return (
     <div style={{ width: "100%", height: 190 }}>
       <ResponsiveContainer>
@@ -118,28 +160,25 @@ export function GraficaGrasa({ cuerpo, metas }) {
             </linearGradient>
           </defs>
           <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
-          <XAxis
-            dataKey="fecha"
-            tickFormatter={(f) => fechaCorta(f)}
-            tick={{ fill: C.tenue, fontSize: 11 }}
-            axisLine={false}
-            tickLine={false}
-          />
+          <XAxis {...ejeTemporal(data)} />
           <YAxis
-            domain={[yMin, yMax]}
+            domain={dominio}
             tick={{ fill: C.tenue, fontSize: 11 }}
             axisLine={false}
             tickLine={false}
             width={40}
+            allowDecimals={false}
           />
           <Tooltip content={<TooltipGrafica />} />
-          <ReferenceLine
-            y={metas.grasaMeta}
-            stroke={C.verde}
-            strokeDasharray="5 5"
-            strokeOpacity={0.7}
-            label={{ value: "Meta · " + metas.grasaMeta + "%", fill: C.verde, fontSize: 11, position: "insideBottomRight" }}
-          />
+          {esNumero(metas.grasaMeta) && (
+            <ReferenceLine
+              y={Number(metas.grasaMeta)}
+              stroke={C.verde}
+              strokeDasharray="5 5"
+              strokeOpacity={0.7}
+              label={{ value: "Meta · " + metas.grasaMeta + "%", fill: C.verde, fontSize: 11, position: "insideBottomRight" }}
+            />
+          )}
           <Area type="monotone" dataKey="grasa" stroke="none" fill="url(#gradGrasa)" />
           <Line
             type="monotone"

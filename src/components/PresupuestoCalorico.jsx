@@ -1,11 +1,39 @@
 // Barra de presupuesto calórico del día
 import { C } from "../lib/constantes";
-import { fmtEntero } from "../lib/fechas";
+import { fmtEntero, numeroONulo } from "../lib/fechas";
 
 export default function PresupuestoCalorico({ consumido, meta }) {
-  const kcal = consumido || 0;
-  const restante = meta - kcal;
-  const pct = Math.min(100, (kcal / meta) * 100);
+  const kcal = numeroONulo(consumido) || 0;
+  const metaKcal = numeroONulo(meta);
+
+  // Sin meta no hay presupuesto que calcular. Antes "" se coaccionaba a 0 y la
+  // tarjeta acusaba de haberse pasado por todo lo consumido, con la barra al 100%.
+  if (metaKcal == null || metaKcal <= 0) {
+    return (
+      <div>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 4 }}>
+          <span
+            style={{
+              fontSize: 36,
+              fontWeight: 800,
+              fontFamily: "'Archivo', system-ui, sans-serif",
+              letterSpacing: -1,
+              color: C.txt,
+            }}
+          >
+            {fmtEntero(kcal)}
+          </span>
+          <span style={{ fontSize: 13, color: C.sub }}>kcal consumidas</span>
+        </div>
+        <div style={{ marginTop: 8, fontSize: 12.5, color: C.tenue, lineHeight: 1.5 }}>
+          Definí tu meta de calorías en la pestaña Plan para ver el presupuesto del día.
+        </div>
+      </div>
+    );
+  }
+
+  const restante = metaKcal - kcal;
+  const pct = Math.max(0, Math.min(100, (kcal / metaKcal) * 100));
   const pasado = restante < 0;
   return (
     <div>
@@ -43,7 +71,7 @@ export default function PresupuestoCalorico({ consumido, meta }) {
           Consumido: <span style={{ color: C.sub, fontWeight: 600 }}>{fmtEntero(kcal)} kcal</span>
         </span>
         <span>
-          Presupuesto: <span style={{ color: C.sub, fontWeight: 600 }}>{fmtEntero(meta)} kcal</span>
+          Presupuesto: <span style={{ color: C.sub, fontWeight: 600 }}>{fmtEntero(metaKcal)} kcal</span>
         </span>
       </div>
       {pasado && (
