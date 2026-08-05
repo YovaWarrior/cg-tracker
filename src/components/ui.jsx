@@ -79,7 +79,7 @@ export function TituloGradiente({ children, size }) {
   );
 }
 
-export function CampoNumero({ label, value, onChange, placeholder, step, sufijo }) {
+export function CampoNumero({ label, value, onChange, placeholder, step, sufijo, min, max, error }) {
   return (
     <label style={{ display: "block" }}>
       <span
@@ -92,10 +92,13 @@ export function CampoNumero({ label, value, onChange, placeholder, step, sufijo 
           type="number"
           inputMode="decimal"
           step={step || "any"}
+          min={min}
+          max={max}
+          aria-invalid={error ? "true" : undefined}
           value={value == null || value === "" ? "" : value}
           placeholder={placeholder || "0"}
           onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))}
-          style={{ paddingRight: sufijo ? 48 : 13 }}
+          style={{ paddingRight: sufijo ? 48 : 13, borderColor: error ? C.ambar : undefined }}
         />
         {sufijo && (
           <span
@@ -112,6 +115,30 @@ export function CampoNumero({ label, value, onChange, placeholder, step, sufijo 
           </span>
         )}
       </div>
+      {error && (
+        <span style={{ display: "block", fontSize: 11.5, color: C.ambar, marginTop: 5, lineHeight: 1.4 }}>
+          {error}
+        </span>
+      )}
+    </label>
+  );
+}
+
+export function CampoTexto({ label, value, onChange, placeholder }) {
+  return (
+    <label style={{ display: "block" }}>
+      <span
+        style={{ display: "block", fontSize: 12, color: C.sub, marginBottom: 6, fontWeight: 600 }}
+      >
+        {label}
+      </span>
+      <input
+        type="text"
+        value={value == null ? "" : value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        style={{ paddingRight: 13 }}
+      />
     </label>
   );
 }

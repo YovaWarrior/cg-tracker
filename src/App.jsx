@@ -1,10 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LogOut } from "lucide-react";
 import { C, DATOS_INICIALES } from "./lib/constantes";
-import { hoyISO } from "./lib/fechas";
-import { calcularRitmo, generarTips } from "./lib/calculos";
+import { numeroONulo } from "./lib/fechas";
+import { calcularRitmo, generarTips, pesajesValidos, tendenciaPeso } from "./lib/calculos";
 import { alCambiarUsuario, cerrarSesion } from "./lib/firebase";
-import { cargarDatosLocales, guardarDatos, normalizarDatos, suscribirDatos } from "./lib/storage";
+import {
+  actualizarCache,
+  cargarDatosLocales,
+  fusionarDatos,
+  guardarDatos,
+  normalizarDatos,
+  suscribirDatos,
+} from "./lib/storage";
+import { useEnLinea, useReloj } from "./lib/useReloj";
 import Fondo from "./components/Fondo";
 import Login from "./components/Login";
 import NavInferior from "./components/NavInferior";
@@ -14,40 +22,52 @@ import Registro from "./tabs/Registro";
 import Progreso from "./tabs/Progreso";
 import Plan from "./tabs/Plan";
 
+const REINTENTO_MS = 15000;
+
 export default function App() {
   const [usuario, setUsuario] = useState(undefined); // undefined = resolviendo sesión
   const [data, setData] = useState(DATOS_INICIALES);
   const [cargando, setCargando] = useState(true);
   const [estadoGuardado, setEstadoGuardado] = useState("ok");
   const [tab, setTab] = useState("hoy");
-  // JSON de la última versión confirmada en Firestore, para no re-guardar ecos remotos
+  const [reintento, setReintento] = useState(0);
+  // JSON de la última versión confirmada por el servidor, para no re-guardar ecos remotos
   const ultimoSincronizado = useRef(null);
-  const hoy = hoyISO();
+  // Hay ediciones locales que el servidor todavía no confirmó
+  const sinConfirmar = useRef(false);
+  const { hoy, hora } = useReloj();
+  const enLinea = useEnLinea();
 
   useEffect(() => alCambiarUsuario(setUsuario), []);
 
   // Suscripción en tiempo real al documento del usuario
   useEffect(() => {
     if (!usuario) return;
-    setCargando(true);
+    // `cargando` ya arranca en true y el cleanup lo restaura al cambiar de
+    // cuenta, así que no hace falta volver a marcarlo acá.
     let migrando = false;
     const unsub = suscribirDatos(
       usuario.uid,
       (remotos) => {
         if (remotos) {
-          const json = JSON.stringify(remotos);
-          if (json !== ultimoSincronizado.current) {
-            ultimoSincronizado.current = json;
-            setData(remotos);
+          if (sinConfirmar.current) {
+            // Llegó un cambio de otro dispositivo mientras hay ediciones sin
+            // guardar: se fusionan en vez de pisar lo que se está escribiendo.
+            setData((local) => fusionarDatos(local, remotos));
+          } else {
+            const json = JSON.stringify(remotos);
+            if (json !== ultimoSincronizado.current) {
+              ultimoSincronizado.current = json;
+              setData(remotos);
+            }
           }
           setCargando(false);
         } else if (!migrando) {
           // Primera vez con esta cuenta: migra lo que haya en localStorage
           migrando = true;
           const iniciales = normalizarDatos(cargarDatosLocales());
-          ultimoSincronizado.current = JSON.stringify(iniciales);
           setData(iniciales);
-          guardarDatos(usuario.uid, iniciales).catch(() => setEstadoGuardado("error"));
+          sinConfirmar.current = true;
           setCargando(false);
         }
       },
@@ -57,60 +77,112 @@ export default function App() {
       unsub();
       setData(DATOS_INICIALES);
       setCargando(true);
+      setEstadoGuardado("ok");
       ultimoSincronizado.current = null;
+      sinConfirmar.current = false;
     };
   }, [usuario]);
 
-  // Autoguardado con debounce. No espera el ack del servidor: la escritura queda
-  // en la caché local de Firestore y sincroniza sola al volver la conexión.
+  // Autoguardado con debounce. El estado solo pasa a "ok" cuando el servidor
+  // confirmó: marcarlo antes dejaba datos perdidos mostrando un ✓ verde.
   useEffect(() => {
     if (cargando || !usuario) return;
     const json = JSON.stringify(data);
     if (json === ultimoSincronizado.current) return;
+    sinConfirmar.current = true;
     setEstadoGuardado("guardando");
-    const timer = setTimeout(() => {
-      guardarDatos(usuario.uid, data).catch(() => setEstadoGuardado("error"));
-      ultimoSincronizado.current = json;
-      setEstadoGuardado("ok");
+    let cancelado = false;
+    const timer = setTimeout(async () => {
+      try {
+        await guardarDatos(usuario.uid, data);
+        if (cancelado) return;
+        ultimoSincronizado.current = json;
+        sinConfirmar.current = false;
+        setEstadoGuardado("ok");
+      } catch (e) {
+        if (cancelado) return;
+        // No se toca ultimoSincronizado: el cambio sigue pendiente y se reintenta
+        console.error("No se pudo guardar:", e);
+        setEstadoGuardado("error");
+      }
     }, 700);
-    return () => clearTimeout(timer);
-  }, [data, cargando, usuario]);
+    return () => {
+      cancelado = true;
+      clearTimeout(timer);
+    };
+  }, [data, cargando, usuario, reintento]);
 
-  const setMeta = (campo, valor) =>
-    setData((d) => ({ ...d, metas: { ...d.metas, [campo]: valor === "" ? "" : Number(valor) } }));
+  // Reintento periódico mientras quede algo sin confirmar
+  useEffect(() => {
+    if (estadoGuardado !== "error" || !usuario) return;
+    const id = setInterval(() => setReintento((n) => n + 1), REINTENTO_MS);
+    return () => clearInterval(id);
+  }, [estadoGuardado, usuario]);
 
-  const setDiario = (fecha, campo, valor) =>
-    setData((d) => ({
-      ...d,
-      diario: { ...d.diario, [fecha]: { ...(d.diario[fecha] || {}), [campo]: valor } },
-    }));
+  // El coach lee una copia síncrona; sin esto muestra el estado previo al debounce
+  useEffect(() => {
+    if (!cargando) actualizarCache(data);
+  }, [data, cargando]);
 
-  const guardarMedicion = (medicion) =>
-    setData((d) => {
-      const cuerpo = [...d.cuerpo.filter((m) => m.fecha !== medicion.fecha), medicion].sort((a, b) =>
-        a.fecha.localeCompare(b.fecha),
-      );
-      return { ...d, cuerpo };
-    });
-
-  const borrarMedicion = (fecha) =>
-    setData((d) => ({ ...d, cuerpo: d.cuerpo.filter((m) => m.fecha !== fecha) }));
-
-  const cuerpoOrdenado = useMemo(
-    () => [...data.cuerpo].sort((a, b) => a.fecha.localeCompare(b.fecha)),
-    [data.cuerpo],
+  // Los campos vacíos se guardan como null: "" se coacciona a 0 y rompe
+  // comparaciones y divisiones aguas abajo (peso > "" es true).
+  const setMeta = useCallback(
+    (campo, valor) =>
+      setData((d) => ({ ...d, metas: { ...d.metas, [campo]: numeroONulo(valor) } })),
+    [],
   );
+
+  const setPerfil = useCallback(
+    (campo, valor) =>
+      setData((d) => ({
+        ...d,
+        perfil: { ...d.perfil, [campo]: campo === "nombre" ? valor : numeroONulo(valor) },
+      })),
+    [],
+  );
+
+  const setDiario = useCallback(
+    (fecha, campo, valor) =>
+      setData((d) => ({
+        ...d,
+        diario: { ...d.diario, [fecha]: { ...(d.diario[fecha] || {}), [campo]: valor } },
+      })),
+    [],
+  );
+
+  const guardarMedicion = useCallback(
+    (medicion) =>
+      setData((d) => {
+        const cuerpo = [...d.cuerpo.filter((m) => m.fecha !== medicion.fecha), medicion].sort((a, b) =>
+          String(a.fecha).localeCompare(String(b.fecha)),
+        );
+        return { ...d, cuerpo };
+      }),
+    [],
+  );
+
+  const borrarMedicion = useCallback(
+    (fecha) => setData((d) => ({ ...d, cuerpo: d.cuerpo.filter((m) => m.fecha !== fecha) })),
+    [],
+  );
+
+  const cuerpoOrdenado = useMemo(() => pesajesValidos(data.cuerpo), [data.cuerpo]);
   const ult = cuerpoOrdenado[cuerpoOrdenado.length - 1] || null;
   const prev = cuerpoOrdenado.length > 1 ? cuerpoOrdenado[cuerpoOrdenado.length - 2] : null;
   const ritmo = useMemo(
     () => calcularRitmo(cuerpoOrdenado, data.metas.fase1),
     [cuerpoOrdenado, data.metas.fase1],
   );
+  const tendencia = useMemo(() => tendenciaPeso(cuerpoOrdenado), [cuerpoOrdenado]);
   const ritmoSem = ritmo ? ritmo.ritmoSem : null;
   const tips = useMemo(
-    () => generarTips(data, ult, prev, ritmoSem, hoy),
-    [data, ult, prev, ritmoSem, hoy],
+    () => generarTips(data, ult, prev, ritmoSem, hoy, hora),
+    [data, ult, prev, ritmoSem, hoy, hora],
   );
+  const nombre =
+    data.perfil.nombre ||
+    ((usuario && usuario.displayName) || "").split(" ")[0] ||
+    "crack";
 
   if (usuario === null) return <Login />;
 
@@ -138,6 +210,15 @@ export default function App() {
       </div>
     );
   }
+
+  const guardadoLocal = estadoGuardado === "guardando" && !enLinea;
+  const chip = guardadoLocal
+    ? { color: C.ambar, texto: "Guardado local" }
+    : estadoGuardado === "error"
+      ? { color: C.ambar, texto: "Sin guardar · reintentando" }
+      : estadoGuardado === "guardando"
+        ? { color: C.indigo, texto: "Guardando…" }
+        : { color: C.verde, texto: "Sincronizado ✓" };
 
   return (
     <div
@@ -181,15 +262,7 @@ export default function App() {
             </span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Chip
-              color={estadoGuardado === "error" ? C.ambar : estadoGuardado === "guardando" ? C.indigo : C.verde}
-            >
-              {estadoGuardado === "error"
-                ? "Sin guardar"
-                : estadoGuardado === "guardando"
-                  ? "Guardando…"
-                  : "Sincronizado ✓"}
-            </Chip>
+            <Chip color={chip.color}>{chip.texto}</Chip>
             {usuario.photoURL && (
               <img
                 src={usuario.photoURL}
@@ -215,14 +288,34 @@ export default function App() {
             </button>
           </div>
         </div>
-        {tab === "hoy" && <Hoy data={data} ult={ult} prev={prev} ritmo={ritmo} hoy={hoy} tips={tips} />}
+        {tab === "hoy" && (
+          <Hoy
+            data={data}
+            ult={ult}
+            prev={prev}
+            ritmo={ritmo}
+            tendencia={tendencia}
+            hoy={hoy}
+            hora={hora}
+            nombre={nombre}
+            tips={tips}
+          />
+        )}
         {tab === "registro" && (
           <Registro data={data} setDiario={setDiario} guardarMedicion={guardarMedicion} hoy={hoy} />
         )}
         {tab === "progreso" && (
-          <Progreso data={data} ult={ult} ritmo={ritmo} borrarMedicion={borrarMedicion} />
+          <Progreso
+            data={data}
+            cuerpo={cuerpoOrdenado}
+            ult={ult}
+            ritmo={ritmo}
+            borrarMedicion={borrarMedicion}
+          />
         )}
-        {tab === "plan" && <Plan data={data} setMeta={setMeta} ult={ult} />}
+        {tab === "plan" && (
+          <Plan data={data} setMeta={setMeta} setPerfil={setPerfil} cuerpo={cuerpoOrdenado} ult={ult} />
+        )}
       </main>
       <NavInferior tab={tab} setTab={setTab} />
     </div>

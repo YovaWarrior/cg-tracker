@@ -1,35 +1,48 @@
 // Pestaña "Plan": fases del corte, guías de entrenamiento/nutrición/hábitos y metas
-import { Dumbbell, Moon, Target, Utensils, Zap } from "lucide-react";
+import { Dumbbell, Moon, Target, User, Utensils, Zap } from "lucide-react";
 import { C } from "../lib/constantes";
-import { CampoNumero, CardHeader, Chip, TituloGradiente } from "../components/ui";
+import { esNumero, fmt1, fmtEntero, numeroONulo } from "../lib/fechas";
+import { composicion, grasaProyectada, presupuesto } from "../lib/calculos";
+import { CampoNumero, CampoTexto, CardHeader, Chip, TituloGradiente } from "../components/ui";
 
-export default function Plan({ data, setMeta, ult }) {
+export default function Plan({ data, setMeta, setPerfil, cuerpo, ult }) {
   const metas = data.metas;
   const perfil = data.perfil;
+  const fase1 = numeroONulo(metas.fase1);
+  const pesoFinal = numeroONulo(metas.pesoFinal);
+  // Todo lo que sigue se deriva de tus mediciones y metas actuales: los números
+  // quemados en el texto seguían describiendo la composición del primer pesaje.
+  const presu = presupuesto(perfil, metas);
+  const comp = composicion(ult);
+  const grasaProy = grasaProyectada(ult, pesoFinal);
+  const inicio = cuerpo[0];
 
   const fases = [
     {
       n: "01",
       titulo: "Corte principal",
-      rango: "86 → " + metas.fase1 + " kg",
-      desc: "Déficit de ~500 kcal, proteína alta, fuerza 3–4×/sem. Objetivo: grasa, no peso.",
-      activa: ult && ult.peso > metas.fase1,
-      hecha: ult && ult.peso <= metas.fase1,
+      rango: (inicio ? fmt1(inicio.peso) : "hoy") + " → " + fmt1(metas.fase1) + " kg",
+      desc:
+        "Déficit de ~" +
+        (presu && presu.deficit != null ? fmtEntero(presu.deficit) : "500") +
+        " kcal, proteína alta, fuerza 3–4×/sem. Objetivo: grasa, no peso.",
+      activa: ult && fase1 != null && ult.peso > fase1,
+      hecha: ult && fase1 != null && ult.peso <= fase1,
     },
     {
       n: "02",
       titulo: "Afinar",
-      rango: metas.fase1 + " → " + metas.pesoFinal + " kg",
+      rango: fmt1(metas.fase1) + " → " + fmt1(metas.pesoFinal) + " kg",
       desc: "Déficit más suave (~300 kcal). Acá la báscula se mueve lento y está bien: el espejo manda.",
-      activa: ult && ult.peso <= metas.fase1 && ult.peso > metas.pesoFinal,
-      hecha: ult && ult.peso <= metas.pesoFinal,
+      activa: ult && fase1 != null && pesoFinal != null && ult.peso <= fase1 && ult.peso > pesoFinal,
+      hecha: ult && pesoFinal != null && ult.peso <= pesoFinal,
     },
     {
       n: "03",
       titulo: "Recomposición",
-      rango: metas.pesoFinal + " kg · " + metas.grasaMeta + "% grasa · visceral < 10",
+      rango: fmt1(metas.pesoFinal) + " kg · " + fmt1(metas.grasaMeta) + "% grasa · visceral < 10",
       desc: "Mantenimiento calórico, fuerza progresiva. Mantener se entrena igual que bajar.",
-      activa: ult && ult.peso <= metas.pesoFinal,
+      activa: ult && pesoFinal != null && ult.peso <= pesoFinal,
       hecha: false,
     },
   ];
@@ -40,9 +53,11 @@ export default function Plan({ data, setMeta, ult }) {
       color: C.verde,
       titulo: "Entrenamiento",
       lineas: [
-        "Fuerza 3–4×/sem — esos 30.2 kg de músculo esquelético son tu motor metabólico, se defienden levantando",
+        esNumero(ult && ult.musculo)
+          ? "Fuerza 3–4×/sem — tus " + fmt1(ult.musculo) + " kg de masa muscular son tu motor metabólico, se defienden levantando"
+          : "Fuerza 3–4×/sem — la masa muscular es tu motor metabólico, se defiende levantando",
         "Cardio zona 2: 2–3 sesiones de 30–40 min (caminata rápida cuenta, y el puerto ayuda)",
-        metas.pasos.toLocaleString("es-GT") + " pasos diarios de base — el NEAT quema más de lo que parece",
+        fmtEntero(metas.pasos) + " pasos diarios de base — el NEAT quema más de lo que parece",
         "Descansos de 60–90 s entre series para mantener intensidad",
       ],
     },
@@ -51,10 +66,10 @@ export default function Plan({ data, setMeta, ult }) {
       color: C.rosa,
       titulo: "Nutrición",
       lineas: [
-        metas.kcal.toLocaleString("es-GT") + " kcal con " + metas.proteina + " g de proteína repartidos en 3–4 comidas",
+        fmtEntero(metas.kcal) + " kcal con " + fmtEntero(metas.proteina) + " g de proteína repartidos en 3–4 comidas",
         "Combo chapín alto en proteína: pechuga, huevos, frijoles, queso fresco",
         "Tortillas: 2–3 por tiempo, no la canasta entera",
-        "Fibra 25–30 g y " + metas.agua + " L de agua — claves directas contra la grasa visceral",
+        "Fibra 25–30 g y " + fmt1(metas.agua) + " L de agua — claves directas contra la grasa visceral",
       ],
     },
     {
@@ -74,30 +89,71 @@ export default function Plan({ data, setMeta, ult }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div className="fade-up">
         <TituloGradiente size={28}>Tu plan</TituloGradiente>
-        <p style={{ margin: "10px 0 0", fontSize: 13.5, color: C.sub, lineHeight: 1.6 }}>
-          Metabolismo basal:{" "}
-          <b style={{ color: C.txt }}>{perfil.bmr.toLocaleString("es-GT")} kcal</b> · gasto diario
-          estimado ≈ <b style={{ color: C.txt }}>2,300</b> con tu actividad. Comer{" "}
-          {metas.kcal.toLocaleString("es-GT")} deja un déficit de ~500 →{" "}
-          <b style={{ color: C.verde }}>−0.5 a −0.7 kg por semana</b>, el ritmo que protege músculo.
-        </p>
+        {presu ? (
+          <p style={{ margin: "10px 0 0", fontSize: 13.5, color: C.sub, lineHeight: 1.6 }}>
+            Metabolismo basal: <b style={{ color: C.txt }}>{fmtEntero(perfil.bmr)} kcal</b> · gasto diario
+            estimado ≈ <b style={{ color: C.txt }}>{fmtEntero(presu.gasto)}</b> con tu actividad.
+            {presu.deficit != null && (
+              <>
+                {" Comer "}
+                {fmtEntero(metas.kcal)} deja un déficit de ~{fmtEntero(presu.deficit)} →{" "}
+                <b style={{ color: presu.ritmoEsperado > 0 ? C.verde : C.ambar }}>
+                  {presu.ritmoEsperado > 0 ? "−" : "+"}
+                  {fmt1(Math.abs(presu.ritmoEsperado))} kg por semana
+                </b>
+                {presu.ritmoEsperado >= 0.4 && presu.ritmoEsperado <= 1.1
+                  ? ", el ritmo que protege músculo."
+                  : presu.ritmoEsperado > 1.1
+                    ? " — es agresivo para proteger músculo, considerá subir las calorías."
+                    : "."}
+              </>
+            )}
+          </p>
+        ) : (
+          <p style={{ margin: "10px 0 0", fontSize: 13.5, color: C.sub, lineHeight: 1.6 }}>
+            Cargá tu metabolismo basal abajo para ver tu gasto diario estimado y el déficit real de tu plan.
+          </p>
+        )}
       </div>
 
-      <div
-        className="glass fade-up"
-        style={{ padding: 20, animationDelay: ".05s", borderColor: "rgba(165,180,252,0.25)" }}
-      >
-        <CardHeader Icon={Target} color={C.indigo}>
-          ¿Por qué {metas.pesoFinal} kg y no los 67.2 de la báscula?
-        </CardHeader>
-        <p style={{ margin: 0, fontSize: 13.5, color: C.sub, lineHeight: 1.65 }}>
-          El "peso estándar" de la báscula asume una masa muscular promedio — y vos tenés{" "}
-          <b style={{ color: C.txt }}>59.8 kg de músculo</b> con 63.1 kg de masa libre de grasa. Para
-          llegar a 67 tendrías que quemar músculo, no solo grasa. A {metas.pesoFinal} kg con tu masa
-          magra actual quedarías en <b style={{ color: C.cyan }}>~{metas.grasaMeta}% de grasa</b>:
-          definido, fuerte y con la visceral en rango. Ese es el número que importa, no el de la pesa.
-        </p>
-      </div>
+      {pesoFinal != null && (
+        <div
+          className="glass fade-up"
+          style={{ padding: 20, animationDelay: ".05s", borderColor: "rgba(165,180,252,0.25)" }}
+        >
+          <CardHeader Icon={Target} color={C.indigo}>
+            ¿Por qué {fmt1(pesoFinal)} kg y no el «peso ideal» de la báscula?
+          </CardHeader>
+          <p style={{ margin: 0, fontSize: 13.5, color: C.sub, lineHeight: 1.65 }}>
+            {comp && comp.magra != null ? (
+              <>
+                El «peso estándar» de una báscula asume una masa muscular promedio — y vos tenés{" "}
+                {esNumero(ult.musculo) && (
+                  <>
+                    <b style={{ color: C.txt }}>{fmt1(ult.musculo)} kg de músculo</b> con{" "}
+                  </>
+                )}
+                <b style={{ color: C.txt }}>{fmt1(comp.magra)} kg de masa libre de grasa</b>. Para bajar
+                de ahí tendrías que quemar músculo, no solo grasa.
+                {grasaProy != null && (
+                  <>
+                    {" A "}
+                    {fmt1(pesoFinal)} kg con tu masa magra actual quedarías en{" "}
+                    <b style={{ color: C.cyan }}>~{fmt1(grasaProy)}% de grasa</b>: definido, fuerte y con
+                    la visceral en rango. Ese es el número que importa, no el de la pesa.
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                El «peso estándar» de una báscula asume una masa muscular promedio, y por eso suele
+                pedirte un número más bajo del que te conviene. Registrá tu peso y tu % de grasa para
+                que el plan calcule tu masa magra real y a qué % de grasa llegarías con {fmt1(pesoFinal)} kg.
+              </>
+            )}
+          </p>
+        </div>
+      )}
 
       <div className="glass fade-up" style={{ padding: 20, animationDelay: ".1s" }}>
         <CardHeader Icon={Zap} color={C.ambar}>
@@ -192,18 +248,30 @@ export default function Plan({ data, setMeta, ult }) {
       ))}
 
       <div className="glass fade-up" style={{ padding: 20, animationDelay: ".3s" }}>
+        <CardHeader Icon={User} color={C.violeta}>
+          Tu perfil
+        </CardHeader>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 13 }}>
+          <CampoTexto label="Nombre" value={perfil.nombre} onChange={(v) => setPerfil("nombre", v)} placeholder="Tu nombre" />
+          <CampoNumero label="Altura" sufijo="cm" min={80} max={250} value={perfil.altura} onChange={(v) => setPerfil("altura", v)} />
+          <CampoNumero label="Metabolismo basal" sufijo="kcal" min={800} max={4000} value={perfil.bmr} onChange={(v) => setPerfil("bmr", v)} />
+          <CampoNumero label="Edad corporal" sufijo="años" min={5} max={120} value={perfil.edadCorporal} onChange={(v) => setPerfil("edadCorporal", v)} />
+        </div>
+      </div>
+
+      <div className="glass fade-up" style={{ padding: 20, animationDelay: ".35s" }}>
         <CardHeader Icon={Target} color={C.cyan}>
           Ajustar metas
         </CardHeader>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 13 }}>
-          <CampoNumero label="Calorías diarias" sufijo="kcal" value={metas.kcal} onChange={(v) => setMeta("kcal", v)} />
-          <CampoNumero label="Proteína diaria" sufijo="g" value={metas.proteina} onChange={(v) => setMeta("proteina", v)} />
-          <CampoNumero label="Ejercicio diario" sufijo="min" value={metas.ejercicio} onChange={(v) => setMeta("ejercicio", v)} />
-          <CampoNumero label="Agua diaria" sufijo="L" step="0.25" value={metas.agua} onChange={(v) => setMeta("agua", v)} />
-          <CampoNumero label="Pasos diarios" value={metas.pasos} onChange={(v) => setMeta("pasos", v)} />
-          <CampoNumero label="Peso Fase 1" sufijo="kg" step="0.5" value={metas.fase1} onChange={(v) => setMeta("fase1", v)} />
-          <CampoNumero label="Peso final" sufijo="kg" step="0.5" value={metas.pesoFinal} onChange={(v) => setMeta("pesoFinal", v)} />
-          <CampoNumero label="Grasa meta" sufijo="%" step="0.5" value={metas.grasaMeta} onChange={(v) => setMeta("grasaMeta", v)} />
+          <CampoNumero label="Calorías diarias" sufijo="kcal" min={0} value={metas.kcal} onChange={(v) => setMeta("kcal", v)} />
+          <CampoNumero label="Proteína diaria" sufijo="g" min={0} value={metas.proteina} onChange={(v) => setMeta("proteina", v)} />
+          <CampoNumero label="Ejercicio diario" sufijo="min" min={0} value={metas.ejercicio} onChange={(v) => setMeta("ejercicio", v)} />
+          <CampoNumero label="Agua diaria" sufijo="L" step="0.25" min={0} value={metas.agua} onChange={(v) => setMeta("agua", v)} />
+          <CampoNumero label="Pasos diarios" min={0} value={metas.pasos} onChange={(v) => setMeta("pasos", v)} />
+          <CampoNumero label="Peso Fase 1" sufijo="kg" step="0.5" min={20} max={400} value={metas.fase1} onChange={(v) => setMeta("fase1", v)} />
+          <CampoNumero label="Peso final" sufijo="kg" step="0.5" min={20} max={400} value={metas.pesoFinal} onChange={(v) => setMeta("pesoFinal", v)} />
+          <CampoNumero label="Grasa meta" sufijo="%" step="0.5" min={1} max={75} value={metas.grasaMeta} onChange={(v) => setMeta("grasaMeta", v)} />
         </div>
       </div>
 

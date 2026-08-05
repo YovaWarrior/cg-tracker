@@ -1,4 +1,4 @@
-// Paleta y datos base del tracker
+// Paleta, datos base y límites de validación del tracker
 export const STORAGE_KEY = "carlos-fit-tracker-v1";
 
 export const C = {
@@ -17,8 +17,29 @@ export const C = {
   borde: "rgba(255,255,255,0.08)",
 };
 
+/** Multiplicador sobre el metabolismo basal para estimar el gasto diario */
+export const FACTOR_ACTIVIDAD = 1.35;
+
+/** Equivalencia energética aproximada de 1 kg de grasa corporal */
+export const KCAL_POR_KG_GRASA = 7700;
+
+/**
+ * Rangos plausibles para una medición de báscula. Fuera de esto es un error de
+ * tecleo, y un solo dato absurdo contamina el ritmo, la proyección y las gráficas.
+ */
+export const LIMITES = {
+  peso: { min: 20, max: 400, etiqueta: "El peso" },
+  grasa: { min: 1, max: 75, etiqueta: "La grasa corporal" },
+  visceral: { min: 1, max: 60, etiqueta: "La grasa visceral" },
+  musculo: { min: 10, max: 200, etiqueta: "La masa muscular" },
+};
+
+/**
+ * Estado inicial de una cuenta nueva. El historial arranca vacío a propósito:
+ * inyectar mediciones de ejemplo las vuelve indistinguibles de las reales.
+ */
 export const DATOS_INICIALES = {
-  perfil: { nombre: "Carlos", altura: 176, bmr: 1733, edadCorporal: 21 },
+  perfil: { nombre: "", altura: null, bmr: null, edadCorporal: null },
   metas: {
     kcal: 1800,
     proteina: 150,
@@ -30,9 +51,6 @@ export const DATOS_INICIALES = {
     grasaMeta: 18,
     visceralMeta: 9,
   },
-  cuerpo: [
-    { fecha: "2026-06-03", peso: 86.7, grasa: 27, visceral: 14, musculo: 60 },
-    { fecha: "2026-06-09", peso: 86.1, grasa: 26.7, visceral: 13, musculo: 59.8, score: 78, fc: 84 },
-  ],
+  cuerpo: [],
   diario: {},
 };
