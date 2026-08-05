@@ -1,6 +1,17 @@
 // Coach CG-01: panel lateral en desktop (robot SVG animado o visor 3D de Spline)
 // y mini-bot flotante en móvil. Lee los datos del tracker para generar mensajes.
 import { cargarDatosLocales, datosEnCache } from "../lib/storage";
+import { DATOS_INICIALES } from "../lib/constantes";
+import { calcularRitmo, presupuesto, tendenciaPeso } from "../lib/calculos";
+import {
+  esNumero,
+  etiquetaLapso,
+  fechaLarga,
+  fmt1,
+  fmtEntero,
+  hoyISO,
+  numeroONulo,
+} from "../lib/fechas";
 
 const SCENE = "https://prod.spline.design/kZDDjO5HuC9GJUM2/scene.splinecode";
 const VIEWER_SRC = "https://unpkg.com/@splinetool/viewer/build/spline-viewer.js";
@@ -8,38 +19,11 @@ const DESK = window.matchMedia("(min-width:1180px)");
 const RM = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* ───────── utilidades ───────── */
-function hoyKey() {
-  const e = new Date();
-  return (
-    e.getFullYear() +
-    "-" +
-    String(e.getMonth() + 1).padStart(2, "0") +
-    "-" +
-    String(e.getDate()).padStart(2, "0")
-  );
-}
-function f1(n) {
-  return (Math.round(n * 10) / 10).toLocaleString("es-GT");
-}
-function fechaCorta(d) {
-  try {
-    return d.toLocaleDateString("es-GT", { day: "numeric", month: "long" });
-  } catch {
-    return "";
-  }
-}
 function getData() {
   // Lee la copia en memoria que mantiene el storage (sin tocar Firestore);
   // si todavía no hay sesión, cae al localStorage de la versión anterior.
   const d = datosEnCache() || cargarDatosLocales();
-  return Promise.resolve(
-    d || {
-      perfil: { nombre: "Carlos" },
-      metas: { kcal: 1800, proteina: 150, agua: 3, ejercicio: 30, fase1: 80, pesoFinal: 77 },
-      cuerpo: [],
-      diario: {},
-    },
-  );
+  return Promise.resolve(d || DATOS_INICIALES);
 }
 function pref(k, v) {
   try {
@@ -53,117 +37,129 @@ function pref(k, v) {
 /* ───────── motor de mensajes (datos reales del tracker) ───────── */
 let msgIdx = 0;
 function ringsPct(d) {
-  const dia = (d.diario && d.diario[hoyKey()]) || {},
+  const dia = (d.diario && d.diario[hoyISO()]) || {},
     m = d.metas || {};
   const ps = [
-    [dia.proteina || 0, m.proteina || 150],
-    [dia.ejercicio || 0, m.ejercicio || 30],
-    [dia.agua || 0, m.agua || 3],
+    [numeroONulo(dia.proteina) || 0, numeroONulo(m.proteina)],
+    [numeroONulo(dia.ejercicio) || 0, numeroONulo(m.ejercicio)],
+    [numeroONulo(dia.agua) || 0, numeroONulo(m.agua)],
   ];
   let s = 0;
   ps.forEach(function (p) {
-    s += Math.min(1, p[1] ? p[0] / p[1] : 0);
+    s += Math.min(1, p[1] > 0 ? p[0] / p[1] : 0);
   });
   return Math.round((s / 3) * 100);
 }
+
+/**
+ * Mensajes del coach. El ritmo y la proyección salen de las mismas funciones que
+ * usa la app: antes el coach los recalculaba a su manera (primer vs último
+ * pesaje, sin regresión ni horizonte) y mostraba cifras distintas en pantalla.
+ */
 function buildMsgs(d) {
   const msgs = [],
-    hoy = hoyKey(),
+    hoy = hoyISO(),
     dia = (d.diario && d.diario[hoy]) || {},
     m = d.metas || {};
   const cuerpo = (d.cuerpo || []).slice().sort(function (a, b) {
-    return a.fecha < b.fecha ? -1 : 1;
+    return String(a.fecha).localeCompare(String(b.fecha));
   });
   const ult = cuerpo[cuerpo.length - 1] || null;
-  const nombre = (d.perfil && d.perfil.nombre) || "Carlos";
+  const nombre = (d.perfil && d.perfil.nombre) || "";
   const h = new Date().getHours();
   const saludo = h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches";
-  msgs.push(saludo + ", " + nombre + ". Aquí ando, pendiente de tus números.");
+  msgs.push(saludo + (nombre ? ", " + nombre : "") + ". Aquí ando, pendiente de tus números.");
 
+  const fase1 = numeroONulo(m.fase1);
   if (ult) {
-    let base = null;
-    for (let i = cuerpo.length - 2; i >= 0; i--) {
-      const dd = (new Date(ult.fecha) - new Date(cuerpo[i].fecha)) / 864e5;
-      if (dd >= 6) {
-        base = cuerpo[i];
-        break;
-      }
-      base = cuerpo[i];
-    }
-    if (base && base !== ult) {
-      const dif = ult.peso - base.peso;
+    const tendencia = tendenciaPeso(cuerpo);
+    if (tendencia) {
       msgs.push(
         "Peso actual: " +
-          f1(ult.peso) +
+          fmt1(ult.peso) +
           " kg · " +
-          (dif <= 0 ? "−" : "+") +
-          f1(Math.abs(dif)) +
-          " kg en la última semana." +
-          (dif < 0 ? " Vamos bien." : " Tranquilo, es parte del proceso."),
+          (tendencia.delta === 0
+            ? "sin cambios "
+            : (tendencia.delta < 0 ? "−" : "+") + fmt1(Math.abs(tendencia.delta)) + " kg ") +
+          etiquetaLapso(tendencia.dias) +
+          "." +
+          (tendencia.delta < 0 ? " Vamos bien." : " Tranquilo, es parte del proceso."),
       );
     }
-    if (m.fase1) {
-      const resta = ult.peso - m.fase1;
+    if (fase1 != null) {
+      const resta = ult.peso - fase1;
       if (resta > 0) {
-        msgs.push("Te faltan " + f1(resta) + " kg para la Fase 1 (" + m.fase1 + " kg). Paso a paso.");
-        const first = cuerpo[0];
-        const sem = (new Date(ult.fecha) - new Date(first.fecha)) / 6048e5;
-        if (sem >= 0.8) {
-          const ritmo = (ult.peso - first.peso) / sem;
-          if (ritmo < -0.05) {
-            const eta = new Date(
-              new Date(ult.fecha + "T12:00:00").getTime() + (resta / -ritmo) * 6048e5,
-            );
-            msgs.push(
-              "A este ritmo (" + f1(Math.abs(ritmo)) + " kg/sem) llegás cerca del " + fechaCorta(eta) + ".",
-            );
-          }
+        msgs.push("Te faltan " + fmt1(resta) + " kg para la Fase 1 (" + fmt1(fase1) + " kg). Paso a paso.");
+        const ritmo = calcularRitmo(cuerpo, fase1);
+        if (ritmo && ritmo.fecha) {
+          msgs.push(
+            "A este ritmo (" +
+              fmt1(Math.abs(ritmo.ritmoSem)) +
+              " kg/sem) llegás cerca del " +
+              fechaLarga(ritmo.fecha) +
+              ".",
+          );
+        } else if (ritmo && ritmo.lejos) {
+          msgs.push("Al ritmo de las últimas semanas falta más de un año. Vale la pena revisar el plan.");
         }
       } else {
-        msgs.push("¡Fase 1 superada! Siguiente parada: " + (m.pesoFinal || 77) + " kg.");
+        const final = numeroONulo(m.pesoFinal);
+        msgs.push(
+          "¡Fase 1 superada!" + (final != null ? " Siguiente parada: " + fmt1(final) + " kg." : ""),
+        );
       }
     }
-    if (ult.score) msgs.push("Score corporal: " + ult.score + " pts. Subiendo de nivel.");
+    if (esNumero(ult.score)) msgs.push("Score corporal: " + ult.score + " pts. Subiendo de nivel.");
   }
 
   const pct = ringsPct(d);
   if (pct === 0) msgs.push("Anillos en 0%. Un vaso de agua y ya estás en marcha.");
   else if (pct < 100) {
     const falta = [];
-    if ((dia.proteina || 0) < (m.proteina || 150))
-      falta.push(m.proteina - (dia.proteina || 0) + " g de proteína");
-    if ((dia.agua || 0) < (m.agua || 3)) falta.push(f1(m.agua - (dia.agua || 0)) + " L de agua");
-    if ((dia.ejercicio || 0) < (m.ejercicio || 30))
-      falta.push(m.ejercicio - (dia.ejercicio || 0) + " min de ejercicio");
-    msgs.push("Anillos al " + pct + "%. Te falta: " + falta.slice(0, 2).join(" y ") + ".");
+    const pendiente = function (valor, meta, texto, decimal) {
+      const v = numeroONulo(valor) || 0;
+      const objetivo = numeroONulo(meta);
+      if (objetivo != null && v < objetivo) {
+        falta.push((decimal ? fmt1(objetivo - v) : fmtEntero(objetivo - v)) + " " + texto);
+      }
+    };
+    pendiente(dia.proteina, m.proteina, "g de proteína");
+    pendiente(dia.agua, m.agua, "L de agua", true);
+    pendiente(dia.ejercicio, m.ejercicio, "min de ejercicio");
+    if (falta.length) msgs.push("Anillos al " + pct + "%. Te falta: " + falta.slice(0, 2).join(" y ") + ".");
   } else msgs.push("¡Anillos completos! Día redondo. 🏆");
 
-  const dk = Object.keys(d.diario || {}).sort();
   let racha = 0;
   const cur = new Date(hoy + "T12:00:00");
-  if (dk.length) {
-    for (let j = 0; j < 60; j++) {
-      const k =
-        cur.getFullYear() +
-        "-" +
-        String(cur.getMonth() + 1).padStart(2, "0") +
-        "-" +
-        String(cur.getDate()).padStart(2, "0");
-      if (d.diario[k] && Object.keys(d.diario[k]).length) {
-        racha++;
-        cur.setDate(cur.getDate() - 1);
-      } else {
-        if (j === 0) {
-          cur.setDate(cur.getDate() - 1);
-          continue;
-        }
-        break;
-      }
+  for (let j = 0; j < 60; j++) {
+    const k =
+      cur.getFullYear() +
+      "-" +
+      String(cur.getMonth() + 1).padStart(2, "0") +
+      "-" +
+      String(cur.getDate()).padStart(2, "0");
+    if (d.diario && d.diario[k] && Object.keys(d.diario[k]).length) {
+      racha++;
+      cur.setDate(cur.getDate() - 1);
+    } else if (j === 0) {
+      // Que hoy todavía esté vacío no corta una racha que venía de ayer
+      cur.setDate(cur.getDate() - 1);
+    } else {
+      break;
     }
   }
   if (racha >= 2) msgs.push("Racha de " + racha + " días registrando. No la dejés caer.");
   if (ult && ult.fecha !== hoy && h < 11) msgs.push("¿Ya pasaste por la báscula? En ayunas marca mejor.");
-  if (m.kcal) msgs.push("Presupuesto de hoy: " + m.kcal.toLocaleString("es-GT") + " kcal · déficit ≈ 500.");
+  const presu = presupuesto(d.perfil, m);
+  if (numeroONulo(m.kcal) != null) {
+    msgs.push(
+      "Presupuesto de hoy: " +
+        fmtEntero(m.kcal) +
+        " kcal" +
+        (presu && presu.deficit != null ? " · déficit ≈ " + fmtEntero(presu.deficit) : "") +
+        ".",
+    );
+  }
   msgs.push("La constancia le gana a la motivación.");
   msgs.push("El músculo también se construye en la cocina.");
   return msgs;
@@ -254,7 +250,9 @@ let chipBot = null,
   noteEl = null,
   viewer = null,
   splineState = "idle";
-let mode = pref("cgx-mode") || "3d";
+// El robot SVG es el modo por defecto: se dibuja en local y funciona sin red.
+// El visor 3D descarga ~MB de unpkg y spline.design, así que es opt-in.
+let mode = pref("cgx-mode") || "svg";
 let px = 0,
   py = 0,
   tx = 0,
@@ -313,7 +311,7 @@ function buildSide() {
     void bot.offsetWidth;
     bot.classList.add("pop");
     sparks();
-    nextMsg(true);
+    nextMsg();
   });
   applyMode();
   startRAF();
@@ -429,6 +427,17 @@ function nextMsg() {
 /* ───────── Spline (el robot 3D de la demo) ───────── */
 function initSpline() {
   if (splineState !== "idle" || RM) return;
+  // Sin conexión ni siquiera se intenta: el SVG local cubre el caso
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    splineState = "fail";
+    mode = "svg";
+    applyMode();
+    if (chip3d) {
+      chip3d.disabled = true;
+      chip3d.title = "3D no disponible sin conexión";
+    }
+    return;
+  }
   splineState = "loading";
   if (noteEl) noteEl.textContent = "cargando 3D…";
   const to = setTimeout(fail, 25000);
